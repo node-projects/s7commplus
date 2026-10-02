@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Use the driver's existing test access without modifying the C# repository. -->
+    <AssemblyName>S7CommPlusDriver.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(CSharpDriverRoot)/src/S7CommPlusDriver.Tests/FakeS7CommPlusSession.cs" Link="TestFixtures/FakeS7CommPlusSession.cs" />
+    <ProjectReference Include="$(CSharpDriverRoot)/src/S7CommPlusDriver/S7CommPlusDriver.csproj" />
+  </ItemGroup>
+</Project>

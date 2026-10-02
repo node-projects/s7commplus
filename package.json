@@ -1,0 +1,60 @@
+{
+  "name": "@dotnetprojects/s7commplusdriver",
+  "version": "0.1.0",
+  "description": "Native Node.js S7CommPlus driver for Siemens PLCs",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
+    "README.md",
+    "parity.json",
+    "csharp-source.json",
+    "csharp-baseline.json",
+    "UPSTREAM.md",
+    "upstream/csharp-working-tree.patch"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "LGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/node-projects/s7commplus.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "generate": "node scripts/sync.mjs --write-constants && node scripts/generate-offsets.mjs && node scripts/generate-browser-tables.mjs && node scripts/generate-primitive-values.mjs && node scripts/generate-basic-requests.mjs && node scripts/generate-plc-tags.mjs && node scripts/generate-errors.mjs && node scripts/generate-metadata-types.mjs && node scripts/generate-blob-dictionaries.mjs && node scripts/generate-oms-enums.mjs && node scripts/generate-ordinal-case.mjs && node scripts/generate-protocol-constants.mjs && node scripts/generate-code-page-encodings.mjs && node scripts/generate-dbcs-encodings.mjs && node scripts/generate-gb18030-encoding.mjs && node scripts/generate-hz-encoding.mjs && node scripts/generate-iso2022-kr.mjs && node scripts/generate-iso2022-jp.mjs && node scripts/generate-iscii-encodings.mjs && node scripts/generate-xml-name-characters.mjs",
+    "check:sync": "node scripts/sync.mjs && node scripts/generate-offsets.mjs --check && node scripts/generate-browser-tables.mjs --check && node scripts/generate-primitive-values.mjs --check && node scripts/generate-basic-requests.mjs --check && node scripts/generate-plc-tags.mjs --check && node scripts/generate-errors.mjs --check && node scripts/generate-metadata-types.mjs --check && node scripts/generate-blob-dictionaries.mjs --check && node scripts/generate-oms-enums.mjs --check && node scripts/generate-ordinal-case.mjs --check && node scripts/generate-protocol-constants.mjs --check && node scripts/generate-code-page-encodings.mjs --check && node scripts/generate-dbcs-encodings.mjs --check && node scripts/generate-gb18030-encoding.mjs --check && node scripts/generate-hz-encoding.mjs --check && node scripts/generate-iso2022-kr.mjs --check && node scripts/generate-iso2022-jp.mjs --check && node scripts/generate-iscii-encodings.mjs --check && node scripts/generate-xml-name-characters.mjs --check",
+    "check:release": "node scripts/check-release.mjs",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:package": "node scripts/test-package.mjs",
+    "prepack": "npm run check:provenance && npm run check:sync && npm run build",
+    "check:api": "node scripts/check-public-api.mjs --signatures",
+    "check:internal-api": "node scripts/report-internal-api.mjs --signatures",
+    "check:provenance": "node scripts/csharp-provenance.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
+  },
+  "homepage": "https://github.com/node-projects/s7commplus#readme",
+  "bugs": {
+    "url": "https://github.com/node-projects/s7commplus/issues"
+  }
+}

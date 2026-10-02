@@ -1,0 +1,88 @@
+// Generated from S7CommPlusMetadataTypes.cs. LGPL-3.0-or-later.
+export enum S7CommPlusBlockType {
+  Unknown,
+  DB,
+  FB,
+  FC,
+  OB,
+  UDT,
+}
+export enum S7CommPlusProgrammingLanguage {
+  Undef = 0,
+  STL = 1,
+  LAD_CLASSIC = 2,
+  FBD_CLASSIC = 3,
+  SCL = 4,
+  DB = 5,
+  GRAPH = 6,
+  SDB = 7,
+  CPU_DB = 8,
+  CPU_SDB = 17,
+  CforS7 = 21,
+  HIGRAPH = 22,
+  CFC = 23,
+  SFC = 24,
+  S7_PDIAG = 26,
+  RSE = 29,
+  F_STL = 31,
+  F_LAD = 32,
+  F_FBD = 33,
+  F_DB = 34,
+  F_CALL = 35,
+  TechnoDB = 37,
+  F_LAD_LIB = 38,
+  F_FBD_LIB = 39,
+  ClassicEncryption = 41,
+  FCP = 50,
+  LAD_IEC = 100,
+  FBD_IEC = 101,
+  FLD = 102,
+  UDT = 150,
+  SDT = 151,
+  FBT = 152,
+  CB = 160,
+  ST = 161,
+  AX_CODE = 190,
+  AX_DATA = 191,
+  BMC_200 = 200,
+  Motion_DB = 201,
+  BMC_202 = 202,
+  BMC_203 = 203,
+  BMC_204 = 204,
+  BMC_205 = 205,
+  BMC_206 = 206,
+  BMC_207 = 207,
+  BMC_208 = 208,
+  BMC_209 = 209,
+  GRAPH_ACTIONS = 300,
+  GRAPH_SEQUENCE = 301,
+  GRAPH_ADDINFOS = 303,
+  GRAPH_PLUS = 310,
+  MC7plus = 400,
+  ProDiag = 500,
+  ProDiag_OB = 501,
+  CEM = 600,
+}
+export enum S7CommPlusBinaryArtifactType {
+  Undefined = 0,
+  PlcFamily = 2147483649,
+  PlcMc7plusData = 2147483650,
+  PlcOptimizationInfoData = 2147483651,
+  PlcClosedImmediateData = 2147483652,
+  SimulatorFamily = 2147483665,
+  SimulatorMc7plusData = 2147483666,
+  SimulatorOptimizationInfoData = 2147483667,
+  SimulatorClosedImmediateData = 2147483668,
+  VirtualPlcFamilyKey = 2147483681,
+  VirtualPlcMc7plusDataKey = 2147483682,
+  VirtualPlcOptimizationInfoDataKey = 2147483683,
+  VirtualPlcClosedImmediateDataKey = 2147483684
+}
+export class S7CommPlusBlockInfo {
+  name: string | null = null;
+  number = 0;
+  type = S7CommPlusBlockType.Unknown;
+  language = S7CommPlusProgrammingLanguage.Undef;
+  relationId = 0;
+  typeInfoRelationId = 0;
+}

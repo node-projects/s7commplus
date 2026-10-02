@@ -1,0 +1,77 @@
+name: Publish npm and release tarball
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    uses: ./.github/workflows/parity.yml
+    with:
+      csharp-ref: ${{ github.event.release.tag_name }}
+
+  npm:
+    needs: [parity]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      S7COMMPLUS_CSHARP_ROOT: ${{ github.workspace }}/csharp-source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Validate the release version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: node scripts/release-version.mjs "$RELEASE_TAG"
+      - name: Validate recorded C# provenance
+        id: source
+        run: node scripts/csharp-provenance.mjs --github-output
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ github.event.release.tag_name }}
+          path: csharp-source
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - run: npm ci
+      - run: npm run check:release
+      - name: Check the matching C# release source
+        run: node scripts/csharp-provenance.mjs --verify-root
+      - name: Generate current C# vectors for prepack checks
+        run: dotnet run --project parity/S7CommPlusDriver.NodeParity.csproj --configuration Release -- test/parity-vectors.json
+      - name: Pack and verify the release
+        id: artifact
+        run: |
+          npm pack --json --pack-destination . > npm-pack.json
+          node scripts/release-artifact.mjs npm-pack.json
+      - name: Publish the exact tarball to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
+          NPM_TARBALL: ${{ steps.artifact.outputs.tarball }}
+        run: npm publish "$NPM_TARBALL" --access public --tag "$NPM_TAG"
+      - name: Attach the published tarball to this GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          NPM_TARBALL: ${{ steps.artifact.outputs.tarball }}
+        run: gh release upload "$RELEASE_TAG" "$NPM_TARBALL" --repo "$GITHUB_REPOSITORY" --clobber

@@ -1,0 +1,80 @@
+{
+  "types": {
+    "S7CommPlusDriver.Internal.S7CommPlusSymbolCrc+PathSegment": {
+      "name": "SymbolCrcPathSegment",
+      "reason": "The nested CLR path segment is a named TypeScript module class."
+    },
+    "S7CommPlusDriver.eNodeType": {
+      "name": "NodeType",
+      "reason": "The native browser enum uses the TypeScript class/type naming convention."
+    }
+  },
+  "members": {
+    "S7CommPlusDriver.S7CommPlusProtocolSession.m_LastError": {
+      "name": "lastError",
+      "reason": "The native session omits the C# m_ member prefix."
+    },
+    "S7CommPlusDriver.IS7CommPlusSession.BrowseBlocks": {
+      "outputs": { "blocks": "exploreData" },
+      "reason": "The native session uses the protocol browser's exploreData field for the CLR blocks output."
+    },
+    "S7CommPlusDriver.IS7CommPlusSession.BrowseVariables": {
+      "outputs": { "variables": "varInfoList" },
+      "reason": "The native session uses varInfoList for the CLR variables output."
+    },
+    "S7CommPlusDriver.IS7CommPlusSession.GetTextLists": {
+      "outputs": { "textLists": "catalog" },
+      "reason": "The native result names the returned text-list catalog catalog."
+    },
+    "S7CommPlusDriver.Internal.LegacyChallengeHandshake.TryParse": {
+      "outReturn": "nullable",
+      "reason": "A parsed handshake is returned directly, or null on parse failure, instead of a boolean plus a CLR output."
+    },
+    "S7CommPlusDriver.S7CommPlusProtocolSession.GetCommentsXml": {
+      "outputs": { "xml_linecomment": "xmlLineComment", "xml_dbcomment": "xmlDbComment" },
+      "reason": "The XML comment outputs use TypeScript camelCase word boundaries."
+    },
+    "S7CommPlusDriver.S7p.DecodeHeader": {
+      "outputs": { "length": "payloadLength" },
+      "reason": "The CLR output length is the payload length; the native length field separately retains the method's returned consumed-byte count."
+    },
+    "S7CommPlusDriver.S7CommPlusProtocolSession.Disconnect": {
+      "extraReturn": "status",
+      "reason": "The native async disconnect additionally returns the TryDisconnect status; the C# public Disconnect discards that status."
+    },
+    "S7CommPlusDriver.S7CommPlusAlarmSubscriptionService.Create": {
+      "wrappedResult": true,
+      "reason": "Both native create forms return the status and subscription ID together; the shorter C# overload discards the ID."
+    },
+    "S7CommPlusDriver.S7CommPlusTagSubscriptionService.Create": {
+      "wrappedResult": true,
+      "reason": "Both native create forms return the status and subscription ID together; the shorter C# overload discards the ID."
+    },
+    "S7CommPlusDriver.S7CommPlusSymbolCommentParser+BlockInterfaceModel.TryResolveMemberPath": {
+      "outReturn": "nullable",
+      "reason": "The resolved member path is returned directly, or null for no match."
+    },
+    "S7CommPlusDriver.S7CommPlusProtocolSession.TryCreateResolvedPrimitiveArrayElement": {
+      "returnField": "resolved",
+      "reason": "The native result carries the CLR boolean as resolved alongside the output tag."
+    }
+  },
+  "excludedMembers": {
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugApplyRequestTimeoutForTests": "C# test-only client construction hook; native timeout fixtures inject the transport and check its timeout fields directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugCreateWriteRequestBatchForTests": "C# test-only wrapper; native fixtures call createWriteRequestBatch and getSerializedRequestLengthForBatching directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugEnableLegacyDigestForTests": "C# test-only key injection hook; native legacy framing fixtures inject the native transport's session key.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugGetMultiVariablesRequestExceedsLegacySingleFrameForTests": "C# test-only wrapper; native framing/batching fixtures exercise the request and payload-limit methods directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugOnDataReceivedForTests": "C# test-only frame injection hook; native fixtures inject data through the native transport/framer and onDataReceived boundary.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugReceiveNextS7plusPduForTests": "C# test-only wrapper; native fixtures call receiveNextS7plusPdu directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugResetReceiveDispatcherForTests": "C# test-only wrapper; native fixtures call resetReceiveDispatcher directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugSendLegacyPayloadForTests": "C# test-only payload injection hook; native legacy-frame fixtures send through the native transport/framer directly."
+  },
+  "excludedTypes": {
+    "OpenSsl.OpenSslTlsConnector": "The authorized node:tls backend replaces the separate OpenSSL connector implementation.",
+    "OpenSsl.OpenSslTlsConnector+CallbackAdapter": "NodeTlsConnector uses the native callback interface directly.",
+    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector": "The authorized node:tls backend replaces the separate BouncyCastle connector implementation.",
+    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+AcceptAnyServerCertificateAuthentication": "Certificate authentication is implemented through Node TLS connection options.",
+    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+BlockingTlsRecordStream": "Node TLS operates on the native socket stream instead of a BouncyCastle blocking record stream.",
+    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+PlcTlsClient": "The BouncyCastle protocol client is replaced by Node TLS connection configuration."
+  }
+}

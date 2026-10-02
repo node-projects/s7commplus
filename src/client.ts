@@ -1,0 +1,1214 @@
+import { EventEmitter } from 'node:events';
+import { requireClrArgument, requireClrReference } from './internal/clr-reference.js';
+import { emptyByteArray } from './internal/empty-byte-array.js';
+import { S7CommPlusConnectionState, S7CommPlusConnectionStateChangedEventArgs, S7CommPlusCommunicationErrorEventArgs } from './client-events.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { isNullOrWhiteSpace } from './internal/string-compatibility.js';
+import { formatTimeSpanMilliseconds } from './internal/time-span-compatibility.js';
+import { scheduleOperationDeadline } from './internal/operation-deadline.js';
+import { S7CommPlusTimeoutException } from './exceptions.js';
+import { S7CommPlusClientOptions } from './client-options.js';
+import { S7CommPlusSecurityMode } from './security.js';
+import { S7CommPlusCommunicationResources } from './communication-resources.js';
+import { S7CommPlusBrowseOptions } from './browse-options.js';
+import { PlcStructureXmlParser } from './internal/plc-structure-xml-parser.js';
+import { SymbolCatalog } from './internal/symbol-catalog.js';
+import { S7CommPlusTagAccessorCatalog } from './tag-accessor-catalog.js';
+import type { VarInfo } from './client-api/browser.js';
+import { S7CommPlusTisWatchRequest, S7CommPlusTisWatchSubscription } from './tis-watch.js';
+import type { S7CommPlusTisWatchNotification } from './tis-watch.js';
+import { S7CommPlusTisWatchSubscriptionService } from './services/tis-watch-subscription-service.js';
+import { S7CommPlusTisTraceRequest, S7CommPlusTisTraceSubscription } from './tis-trace.js';
+import { S7CommPlusTisTraceSubscriptionService } from './services/tis-trace-subscription-service.js';
+import { S7CommPlusWriteDisabledException } from './exceptions.js';
+import { AggregateTagOperations } from './internal/aggregate-tag-operations.js';
+import { S7CommPlusBatchResult, S7CommPlusReadResult, S7CommPlusTagReadResult, S7CommPlusWriteResult } from './results.js';
+import { S7CommPlusProtocolSession } from './internal/s7commplus-protocol-session.js';
+import { S7CommPlusMetadataService } from './services/metadata-service.js';
+import { S7CommPlusAlarmBrowseService } from './services/alarm-browse-service.js';
+import { AlarmData } from './services/alarm-data.js';
+import { S7CommPlusTagSubscriptionService } from './services/tag-subscription-service.js';
+import { S7CommPlusTagSubscription, S7CommPlusAlarmSubscription, S7CommPlusAlarmSubscriptionWithSnapshot } from './subscription-notifications.js';
+import { S7CommPlusSubscriptionOptions, S7CommPlusSubscription } from './subscriptions.js';
+import { S7CommPlusAlarmSubscriptionService } from './services/alarm-subscription-service.js';
+import { S7CommPlusTextListCatalog } from './text-lists.js';
+import type { S7CommPlusAlarm } from './alarming/alarm.js';
+import { PlcTag } from './client-api/plc-tag.js';
+import { PlcTags } from './client-api/plc-tags.js';
+import type { PlcTagValueSession } from './client-api/plc-tag-operations.js';
+import { S7CommPlusException, S7CommPlusConnectionException, S7CommPlusError, S7CommPlusTisWatchUnavailableException } from './exceptions.js';
+export { S7CommPlusError } from './exceptions.js';
+import { S7CommPlusErrorClassifier } from './internal/error-classifier.js';
+import { S7Consts } from './net/errors.js';
+import { ItemAddress } from './address.js';
+import { Writer, ProtocolError, integer } from './binary.js';
+import { Ids } from './constants.js';
+import type { IsoTransport, TransportOptions } from './transport.js';
+import type { PObject } from './protocol.js';
+import { toProtocolValue } from './core/value-conversion.js';
+import { S7CommPlusTextListService } from './services/text-list-service.js';
+import type { PValue as ProtocolValue } from './core/p-value.js';
+import type { PValue } from './values.js';
+import type { IS7CommPlusSession } from './internal/session.js';
+
+export interface ClientOptions {
+  address: string; port?: number; localTsap?: number; remoteTsap?: Buffer;
+  requestTimeout?: number; connectTimeout?: number; disconnectTimeout?: number; browseTimeout?: number;
+  enableWrites?: boolean; password?: string; username?: string;
+  autoReconnect?: boolean;
+  tls?: TransportOptions['tls'];
+  securityMode?: S7CommPlusSecurityMode;
+  legacyPublicKeyId?: string | null; legacyPublicKeyFallbackEnabled?: boolean;
+  legacyPublicKeyResolver?: ((fingerprint: string) => Uint8Array) | null;
+  legacySessionKeyRefreshEnabled?: boolean; legacySessionKeyRefreshInterval?: number;
+}
+export interface ReadResult { address: ItemAddress; value?: ProtocolValue; itemError: bigint; isSuccess: boolean }
+export interface WriteResult { address: ItemAddress; itemError: bigint; isSuccess: boolean }
+export interface WriteItem { address: ItemAddress; value: PValue }
+
+/** One serialized native S7CommPlus TLS session. Writes are disabled by default. */
+export class S7CommPlusClient extends EventEmitter {
+  private static readonly defaultAlarmLanguageCount = 3;
+  private readonly config: Required<Omit<ClientOptions, 'tls'>> & Pick<ClientOptions, 'tls'>;
+  private get transport(): IsoTransport | undefined { return this.protocolSession.isoTransport; }
+  private get sessionId(): number { return this.protocolSession.sessionId; }
+  private set sessionId(value: number) { this.protocolSession.setSessionIds(value, this.protocolSession.sessionId2); }
+  private get sessionId2(): number { return this.protocolSession.sessionId2; }
+  private set sessionId2(value: number) { this.protocolSession.setSessionIds(this.protocolSession.sessionId, value); }
+  private sessionGeneration = 0;
+  private readonly protocolSession: S7CommPlusProtocolSession;
+  private symbolCatalog: Map<string, VarInfo> | null = null;
+  private tagsPerReadRequestMax = 20;
+  private tagsPerWriteRequestMax = 20;
+  private get traceSubscriptions(): S7CommPlusTisTraceSubscriptionService { return this.protocolSession.tisTraceSubscriptions; }
+  private get watchSubscriptions(): S7CommPlusTisWatchSubscriptionService { return this.protocolSession.tisWatchSubscriptions; }
+  private get metadata(): S7CommPlusMetadataService { return this.protocolSession.metadata; }
+  private get alarmBrowse(): S7CommPlusAlarmBrowseService { return this.protocolSession.alarmBrowser; }
+  private get tagSubscriptions(): S7CommPlusTagSubscriptionService { return this.protocolSession.tagSubscriptions; }
+  private get alarmSubscriptions(): S7CommPlusAlarmSubscriptionService { return this.protocolSession.alarmSubscriptions; }
+  private get textLists(): S7CommPlusTextListService { return this.protocolSession.textLists; }
+  private queue: Promise<unknown> = Promise.resolve();
+  private currentState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'disconnecting' | 'faulted' = 'disconnected';
+  private sessionInvalidated = false;
+  private sessionCreated = false;
+  private disposed = false;
+  private readonly legacyOptions: S7CommPlusClientOptions;
+  private negotiatedMode: S7CommPlusSecurityMode | null = null;
+  private readonly connectOnDemand: boolean;
+  private readonly operationTimeout = new AsyncLocalStorage<number>();
+  private readonly operationAttempt = new AsyncLocalStorage<{ timeout: number; generation?: number; expired: boolean }>();
+  private readonly clientCallbackFailures = new AsyncLocalStorage<WeakSet<object>>();
+  constructor(options: ClientOptions | S7CommPlusClientOptions) {
+    super();
+    this.connectOnDemand = options instanceof S7CommPlusClientOptions || options.autoReconnect === true;
+    this.legacyOptions = options instanceof S7CommPlusClientOptions ? options.clone() : Object.assign(new S7CommPlusClientOptions(), options,
+      { remoteTsap: options.remoteTsap?.toString('ascii') ?? 'SIMATIC-ROOT-HMI' });
+    if (options instanceof S7CommPlusClientOptions) {
+      options.validate();
+      options = { ...options, remoteTsap: options.remoteTsapBytes, enableWrites: options.writeEnabled };
+    }
+    const client = this;
+    this.protocolSession = new S7CommPlusProtocolSession({
+      get endpoint() { return client.config.address; },
+      get readTimeout() { return this.operationTimeout ?? Math.max(1, Math.trunc(client.config.requestTimeout)); },
+      get operationTimeout() {
+        const attempt = client.operationAttempt.getStore();
+        // RunOperationAttemptAsync restores the session timeout when the public
+        // wait ends, even while its Task.Run body is completing in the background.
+        return attempt?.expired ? undefined : attempt?.timeout;
+      },
+      validateOperation() {
+        const attempt = client.operationAttempt.getStore();
+        if (attempt?.expired) throw new Error('Operation deadline expired');
+        if (attempt?.generation !== undefined && attempt.generation !== client.sessionGeneration) throw new Error('Operation belongs to a closed session');
+      },
+      disconnect() { client.close(); },
+      notificationReceived(pdu, notification) { client.emit('notification', pdu); client.emit('decodedNotification', notification); },
+      receiveFailed(error) { client.close(error); },
+      runSessionOperation(operation, action) { return client.run(operation, action, undefined, false); },
+    });
+    if (!options?.address?.trim()) throw new TypeError('PLC address is required');
+    this.config = {
+      port: 102, localTsap: 0x0600,
+      requestTimeout: 5000, connectTimeout: 10000, disconnectTimeout: 2000, browseTimeout: 120000,
+      enableWrites: false, password: '', username: '', ...options,
+      autoReconnect: options.autoReconnect ?? false,
+      securityMode: options.securityMode ?? S7CommPlusSecurityMode.Tls,
+      legacyPublicKeyId: options.legacyPublicKeyId ?? null, legacyPublicKeyResolver: options.legacyPublicKeyResolver ?? null,
+      legacyPublicKeyFallbackEnabled: options.legacyPublicKeyFallbackEnabled ?? true,
+      legacySessionKeyRefreshEnabled: options.legacySessionKeyRefreshEnabled ?? true,
+      legacySessionKeyRefreshInterval: options.legacySessionKeyRefreshInterval ?? 25 * 60 * 1000,
+      remoteTsap: Buffer.from(options.remoteTsap ?? 'SIMATIC-ROOT-HMI'), tls: options.tls ? { ...options.tls } : undefined
+    };
+    integer(this.config.port, 65535, 'port'); if (!this.config.port) throw new RangeError('Invalid port');
+    integer(this.config.localTsap, 65535, 'localTsap');
+    if (!this.config.remoteTsap.length || this.config.remoteTsap.length > 255) throw new RangeError('Remote TSAP must be 1..255 bytes');
+    for (const timeout of [this.config.requestTimeout, this.config.connectTimeout, this.config.disconnectTimeout, this.config.browseTimeout]) {
+      if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 0x7fffffff) throw new RangeError('Timeout must be positive and fit Int32 milliseconds');
+    }
+    if (![0, 1, 2].includes(this.config.securityMode)) throw new RangeError('Unsupported security mode');
+    if (this.config.legacySessionKeyRefreshEnabled) {
+      if (!Number.isFinite(this.config.legacySessionKeyRefreshInterval) || this.config.legacySessionKeyRefreshInterval > 0x7fffffff || this.config.legacySessionKeyRefreshInterval <= 0) throw new RangeError('Legacy session-key refresh interval must be positive');
+    }
+  }
+  get state(): S7CommPlusConnectionState {
+    return { disconnected: S7CommPlusConnectionState.Disconnected, connecting: S7CommPlusConnectionState.Connecting,
+      connected: S7CommPlusConnectionState.Connected, reconnecting: S7CommPlusConnectionState.Reconnecting,
+      disconnecting: S7CommPlusConnectionState.Disconnecting, faulted: S7CommPlusConnectionState.Faulted }[this.currentState];
+  }
+  get options(): S7CommPlusClientOptions {
+    return Object.assign(this.legacyOptions.clone(), {
+      writeEnabled: this.config.enableWrites, autoReconnect: this.config.autoReconnect, securityMode: this.config.securityMode,
+      requestTimeout: this.config.requestTimeout, connectTimeout: this.config.connectTimeout,
+      disconnectTimeout: this.config.disconnectTimeout, browseTimeout: this.config.browseTimeout,
+    });
+  }
+  get isConnected(): boolean { return this.protocolSession.isConnected && this.currentState === 'connected' && !this.sessionInvalidated; }
+  get negotiatedSecurityMode(): S7CommPlusSecurityMode | null { return this.negotiatedMode; }
+  executeWithTimeoutAsync<T>(timeout: number, operation: (signal?: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 0x7fffffff) throw new RangeError('Operation timeout must be positive and fit Int32 milliseconds');
+    if (typeof operation !== 'function') throw new TypeError('operation is required');
+    this.throwIfDisposed();
+    return this.operationTimeout.run(timeout, () => operation(signal));
+  }
+  getCpuState(signal?: AbortSignal) { return this.executeReadOperationAsync('getCpuState', () => this.protocolSession.getCpuState(), signal); }
+  getCpuCultureInfo(signal?: AbortSignal) { return this.executeReadOperationAsync('getCpuCultureInfo', () => this.protocolSession.getCpuCultureInfo(), signal); }
+  getTextLists(languageIds: Iterable<number> | null = null, signal?: AbortSignal) {
+    const languages = languageIds === null ? null : [...languageIds];
+    return this.executeReadOperationAsync('getTextLists', () => this.protocolSession.getTextLists(languages), signal);
+  }
+  async subscribeTagsAsync(tags: Iterable<PlcTag>, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusTagSubscription> {
+    requireClrArgument(tags, 'tags');
+    const tagList = [...tags];
+    if (tagList.length === 0) throw Object.assign(new TypeError("At least one tag is required. (Parameter 'tags')"), { name: 'ArgumentException', paramName: 'tags' });
+    if (tagList.some(tag => tag == null)) throw Object.assign(new TypeError("Tag list cannot contain null entries. (Parameter 'tags')"), { name: 'ArgumentException', paramName: 'tags' });
+    const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(true);
+    const subscription = new S7CommPlusTagSubscription(new Map(tagList.map((tag, index) => [index + 1, tag])));
+    const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
+    let operationGateAcquired = false;
+    try {
+      return await this.run('CreateTagSubscription', async () => {
+        const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateTagSubscription',
+          () => this.protocolSession.createTagSubscription(tagList, subscriptionOptions.cycleTimeMilliseconds, subscriptionOptions.initialCreditLimit), operationTimeout, signal);
+        this.throwIfError('CreateTagSubscription', result);
+        subscription.start(() => this.runTagSubscriptionLoopAsync(subscription, subscriptionOptions, subscriptionObjectId));
+        return subscription;
+      }, signal, true, () => { operationGateAcquired = true; });
+    } catch (error) {
+      if (operationGateAcquired && error instanceof S7CommPlusException) {
+        if (error instanceof S7CommPlusTisWatchUnavailableException) this.stateChanged('faulted', error);
+        subscription.markFaulted(error);
+      }
+      throw error;
+    }
+  }
+  private async runTagSubscriptionLoopAsync(subscription: S7CommPlusTagSubscription, options: S7CommPlusSubscriptionOptions, objectId: number): Promise<void> {
+    const generation = this.sessionGeneration;
+    try {
+      await this.runSubscriptionLoopAsync('WaitForTagSubscriptionNotifications', subscription, options,
+        () => this.protocolSession.waitForTagSubscriptionNotifications(objectId, options.notificationTimeoutMilliseconds, options.creditLimitStep),
+        notification => subscription.publish(notification));
+    } finally {
+      await this.tryDeleteSubscriptionAsync('DeleteTagSubscription', subscription, options,
+        () => this.protocolSession.deleteTagSubscription(objectId), generation);
+    }
+  }
+  subscribeAlarmsAsync(options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription>;
+  subscribeAlarmsAsync(languageId: number, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription>;
+  subscribeAlarmsAsync(languageId: number, textLists: S7CommPlusTextListCatalog | null, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription>;
+  subscribeAlarmsAsync(languageIds: Iterable<number> | null, alarmTextLanguageId?: number, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription>;
+  subscribeAlarmsAsync(languageIds: Iterable<number> | null, alarmTextLanguageId: number, textLists: S7CommPlusTextListCatalog | null, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription>;
+  subscribeAlarmsAsync(...args: unknown[]): Promise<S7CommPlusAlarmSubscription> {
+    return this.subscribeAlarmsCoreAsync(...S7CommPlusClient.normalizeAlarmSubscriptionArguments(args));
+  }
+  private static normalizeAlarmSubscriptionArguments(args: readonly unknown[]): [Iterable<number> | null, number, S7CommPlusTextListCatalog | null, S7CommPlusSubscriptionOptions | null | undefined, AbortSignal | undefined] {
+    const first = args[0];
+    let languages: Iterable<number> | null = null, textLanguage = 0, tail: readonly unknown[];
+    if (typeof first === 'number') {
+      languages = [first]; textLanguage = first; tail = args.slice(1);
+    } else if ((first != null && typeof (first as Iterable<number>)[Symbol.iterator] === 'function') ||
+      (first == null && typeof args[1] === 'number')) {
+      languages = first as Iterable<number> | null; textLanguage = (args[1] ?? 0) as number; tail = args.slice(2);
+    } else {
+      tail = args;
+    }
+    let catalog: S7CommPlusTextListCatalog | null = null;
+    // Null is legal in both catalog and options positions. A following options
+    // instance or the full catalog/options/signal shape identifies the catalog slot.
+    if (tail[0] instanceof S7CommPlusTextListCatalog ||
+      (tail[0] == null && (tail.length >= 3 || tail[1] instanceof S7CommPlusSubscriptionOptions))) {
+      catalog = (tail[0] ?? null) as S7CommPlusTextListCatalog | null; tail = tail.slice(1);
+    }
+    return [languages, textLanguage, catalog, tail[0] as S7CommPlusSubscriptionOptions | null | undefined, tail[1] as AbortSignal | undefined];
+  }
+  private async subscribeAlarmsCoreAsync(languageIds: Iterable<number> | null, alarmTextLanguageId: number, textLists: S7CommPlusTextListCatalog | null,
+    options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscription> {
+    let languages = [...(languageIds ?? [])];
+    if (languages.some(id => !Number.isInteger(id) || id < 0 || id > 2147483647))
+      throw Object.assign(new RangeError("Language ids must be positive LCID values. (Parameter 'languageIds')"), { name: 'ArgumentOutOfRangeException', paramName: 'languageIds' });
+    if (!Number.isInteger(alarmTextLanguageId) || alarmTextLanguageId < 0 || alarmTextLanguageId > 2147483647)
+      throw Object.assign(new RangeError("Language ids must be positive LCID values. (Parameter 'alarmTextLanguageId')"), { name: 'ArgumentOutOfRangeException', paramName: 'alarmTextLanguageId' });
+    const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
+    let subscription: S7CommPlusAlarmSubscription | null = null;
+    const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
+    try {
+      return await this.run('CreateAlarmSubscription', async () => {
+        if (!languages.length) {
+          const { result, cultureInfo } = await this.runOperationAttemptAsync('GetCpuCultureInfo',
+            () => this.protocolSession.getCpuCultureInfo(), operationTimeout, signal);
+          this.throwIfError('GetCpuCultureInfo', result);
+          languages = (cultureInfo?.languageIds ?? []).filter(id => id > 0).slice(0, S7CommPlusClient.defaultAlarmLanguageCount);
+        }
+        const effectiveAlarmTextLanguageId = alarmTextLanguageId !== 0 ? alarmTextLanguageId : languages[0] ?? 0;
+        subscription = new S7CommPlusAlarmSubscription(languages, effectiveAlarmTextLanguageId,
+          S7CommPlusClient.createTextListResolver(textLists));
+        const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateAlarmSubscription',
+          () => this.protocolSession.createAlarmSubscription(languages, subscriptionOptions.initialCreditLimit), operationTimeout, signal);
+        this.throwIfAlarmSubscriptionError('CreateAlarmSubscription', result);
+        subscription.start(() => this.runAlarmSubscriptionLoopAsync(subscription!, subscriptionOptions, subscriptionObjectId));
+        return subscription;
+      }, signal);
+    } catch (error) {
+      if (error instanceof S7CommPlusException) (subscription as S7CommPlusAlarmSubscription | null)?.markFaulted(error);
+      throw error;
+    }
+  }
+  subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscriptionWithSnapshot>;
+  subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, languageId: number, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscriptionWithSnapshot>;
+  subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, languageId: number, textLists: S7CommPlusTextListCatalog | null, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscriptionWithSnapshot>;
+  subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, languageIds: Iterable<number> | null, alarmTextLanguageId?: number, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscriptionWithSnapshot>;
+  subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, languageIds: Iterable<number> | null, alarmTextLanguageId: number, textLists: S7CommPlusTextListCatalog | null, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusAlarmSubscriptionWithSnapshot>;
+  async subscribeAlarmsWithSnapshotAsync(snapshotClient: S7CommPlusClient, ...args: unknown[]): Promise<S7CommPlusAlarmSubscriptionWithSnapshot> {
+    requireClrArgument(snapshotClient, 'snapshotClient');
+    if (snapshotClient === this) throw Object.assign(new TypeError("The snapshot client must be a separate S7CommPlusClient instance. (Parameter 'snapshotClient')"), { name: 'ArgumentException', paramName: 'snapshotClient' });
+    const [languageIds, alarmTextLanguageId, textLists, options, signal] = S7CommPlusClient.normalizeAlarmSubscriptionArguments(args);
+    const subscription = await this.subscribeAlarmsAsync(languageIds, alarmTextLanguageId, textLists, options, signal);
+    try {
+      const activeAlarms = await snapshotClient.getActiveAlarmsCoreAsync(subscription.alarmTextLanguageId, S7CommPlusClient.createTextListResolver(textLists), signal);
+      return new S7CommPlusAlarmSubscriptionWithSnapshot(activeAlarms, subscription);
+    } catch (error) {
+      await subscription.disposeAsync(); throw error;
+    }
+  }
+  private async runAlarmSubscriptionLoopAsync(subscription: S7CommPlusAlarmSubscription, options: S7CommPlusSubscriptionOptions, objectId: number): Promise<void> {
+    const generation = this.sessionGeneration;
+    try {
+      await this.runSubscriptionLoopAsync('WaitForAlarmNotifications', subscription, options,
+        () => this.protocolSession.waitForAlarmNotifications(objectId, options.notificationTimeoutMilliseconds, options.creditLimitStep),
+        notification => subscription.publish(notification));
+    } finally {
+      await this.tryDeleteSubscriptionAsync('DeleteAlarmSubscription', subscription, options,
+        () => this.protocolSession.deleteAlarmSubscription(objectId), generation);
+    }
+  }
+  async openTisTraceAsync(request: S7CommPlusTisTraceRequest, options?: S7CommPlusSubscriptionOptions, signal?: AbortSignal): Promise<S7CommPlusTisTraceSubscription> {
+    requireClrArgument(request, 'request');
+    request.validate(); const traceRequest = request.clone();
+    const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
+    const subscription = new S7CommPlusTisTraceSubscription();
+    const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
+    let operationGateAcquired = false;
+    try {
+      return await this.run('CreateTisTraceSubscription', async () => {
+        const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateTisTraceSubscription',
+          () => this.protocolSession.createTisTraceSubscription(traceRequest), operationTimeout, signal);
+        const operation = isNullOrWhiteSpace(traceRequest.lastLifecycleStage) ? 'CreateTisTraceSubscription'
+          : `CreateTisTraceSubscription (${traceRequest.lastLifecycleStage})`;
+        this.throwIfError(operation, result);
+        subscription.start(() => this.runTisTraceSubscriptionLoopAsync(subscription, subscriptionOptions, subscriptionObjectId));
+        return subscription;
+      }, signal, true, () => { operationGateAcquired = true; });
+    } catch (error) {
+      if (operationGateAcquired && error instanceof S7CommPlusException) subscription.markFaulted(error);
+      throw error;
+    }
+  }
+  async openBlockOnlineViewAsync(request: S7CommPlusTisWatchRequest, options?: S7CommPlusSubscriptionOptions, signal?: AbortSignal): Promise<S7CommPlusTisWatchSubscription> {
+    requireClrArgument(request, 'request');
+    request.validate(); const watchRequest = request.clone();
+    const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
+    const subscription = new S7CommPlusTisWatchSubscription(watchRequest.resultModel);
+    const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
+    let operationGateAcquired = false;
+    try {
+      return await this.run('CreateTisWatchSubscription', async () => {
+        const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateTisWatchSubscription',
+          () => this.protocolSession.createTisWatchSubscription(watchRequest), operationTimeout, signal);
+        const operation = isNullOrWhiteSpace(watchRequest.lastLifecycleStage) ? 'CreateTisWatchSubscription'
+          : `CreateTisWatchSubscription (${watchRequest.lastLifecycleStage})`;
+        this.throwIfError(operation, result);
+        subscription.start(() => this.runTisWatchSubscriptionLoopAsync(subscription, subscriptionOptions, subscriptionObjectId));
+        return subscription;
+      }, signal, true, () => { operationGateAcquired = true; });
+    } catch (error) {
+      if (operationGateAcquired && error instanceof S7CommPlusException) {
+        if (error instanceof S7CommPlusTisWatchUnavailableException) this.stateChanged('faulted', error);
+        subscription.markFaulted(error);
+      }
+      throw error;
+    }
+  }
+  private async runSubscriptionLoopAsync<T>(operation: string, subscription: S7CommPlusSubscription,
+    options: S7CommPlusSubscriptionOptions, wait: () => Promise<{ result: number; notifications: T[] }>,
+    publish: (notification: T) => void): Promise<void> {
+    let consecutiveTimeouts = 0;
+    const generation = this.sessionGeneration;
+    while (!requireClrReference(subscription).isStopRequested) {
+      try {
+        if (generation !== this.sessionGeneration || !this.isConnected)
+          throw S7CommPlusErrorClassifier.createException(operation, this.endpoint, S7Consts.errTCPNotConnected);
+        const timeout = requireClrReference(options).notificationTimeout + 1000;
+        const { result, notifications } = await this.runWithTimeoutAsync(operation,
+          () => this.operationTimeout.run(timeout, () => this.operationAttempt.run({ timeout: this.config.requestTimeout,
+            generation, expired: false }, requireClrArgument(wait, 'function'))), timeout);
+        if (generation !== this.sessionGeneration)
+          throw S7CommPlusErrorClassifier.createException(operation, this.endpoint, S7Consts.errTCPNotConnected);
+        if (result === S7Consts.errCliJobTimeout || result === S7Consts.errTCPReceiveTimeout) {
+          consecutiveTimeouts++;
+          if (options.maxConsecutiveTimeoutsBeforeFault > 0 && consecutiveTimeouts >= options.maxConsecutiveTimeoutsBeforeFault)
+            throw this.createException(operation, result);
+          continue;
+        }
+        this.throwIfError(operation, result);
+        consecutiveTimeouts = 0;
+        for (const notification of notifications ?? []) publish(notification);
+      } catch (error) {
+        const wrapped = error instanceof S7CommPlusException ? error : new S7CommPlusConnectionException(operation, this.endpoint,
+          S7Consts.errCliFunctionRefused, true, `${operation} failed for PLC ${this.endpoint}.`, error as Error);
+        this.raiseCommunicationError(wrapped);
+        if (wrapped.isTransient) this.stateChanged('faulted', wrapped);
+        requireClrReference(subscription).markFaulted(wrapped);
+        throw wrapped;
+      }
+    }
+  }
+  private async runTisWatchSubscriptionLoopAsync(subscription: S7CommPlusTisWatchSubscription,
+    options: S7CommPlusSubscriptionOptions, objectId: number): Promise<void> {
+    const generation = this.sessionGeneration;
+    try {
+      await this.runTisWatchLoopAsync('WaitForTisWatchNotifications', subscription, options,
+        () => this.run('WaitForTisWatchNotifications', () => generation === this.sessionGeneration
+          ? this.protocolSession.waitForTisWatchNotifications(objectId, options.notificationTimeoutMilliseconds)
+          : Promise.resolve({ result: S7Consts.errTCPNotConnected, notifications: [] }), undefined, false),
+        notification => subscription.publish(notification));
+    } finally {
+      await this.tryDeleteSubscriptionAsync('DeleteTisWatchSubscription', subscription, options,
+        () => this.protocolSession.deleteTisWatchSubscription(objectId), generation);
+    }
+  }
+  private async runTisWatchLoopAsync(operation: string, subscription: S7CommPlusSubscription,
+    options: S7CommPlusSubscriptionOptions,
+    wait: () => Promise<{ result: number; notifications: S7CommPlusTisWatchNotification[] }>,
+    publish: (notification: S7CommPlusTisWatchNotification) => void): Promise<void> {
+    let consecutiveTimeouts = 0;
+    const generation = this.sessionGeneration;
+    while (!requireClrReference(subscription).isStopRequested) {
+      try {
+        if (generation !== this.sessionGeneration || !this.isConnected)
+          throw this.createException(operation, S7Consts.errTCPNotConnected);
+        const timeout = requireClrReference(options).notificationTimeout + this.config.requestTimeout + 1000;
+        const result = await this.runWithTimeoutAsync(operation,
+          () => this.operationTimeout.run(timeout, () => this.operationAttempt.run({ timeout: this.config.requestTimeout,
+            generation, expired: false }, requireClrArgument(wait, 'function'))), timeout);
+        if (generation !== this.sessionGeneration)
+          throw this.createException(operation, S7Consts.errTCPNotConnected);
+        if (result.result === S7Consts.errCliJobTimeout || result.result === S7Consts.errTCPReceiveTimeout) {
+          consecutiveTimeouts++;
+          if (options.maxConsecutiveTimeoutsBeforeFault > 0 && consecutiveTimeouts >= options.maxConsecutiveTimeoutsBeforeFault)
+            throw this.createTisWatchException(operation, result.result);
+          continue;
+        }
+        this.throwIfTisWatchError(operation, result.result);
+        consecutiveTimeouts = 0;
+        for (const notification of result.notifications ?? []) publish(notification);
+      } catch (error) {
+        const wrapped = error instanceof S7CommPlusException ? error : new S7CommPlusConnectionException(operation, this.endpoint,
+          S7Consts.errCliFunctionRefused, true, `${operation} failed for PLC ${this.endpoint}.`, error as Error);
+        this.raiseCommunicationError(wrapped);
+        if (wrapped.isTransient) this.stateChanged('faulted', wrapped);
+        requireClrReference(subscription).markFaulted(wrapped);
+        throw wrapped;
+      }
+    }
+  }
+  private async runTisTraceSubscriptionLoopAsync(subscription: S7CommPlusTisTraceSubscription,
+    options: S7CommPlusSubscriptionOptions, objectId: number): Promise<void> {
+    const operation = 'WaitForTisTraceNotifications';
+    const generation = this.sessionGeneration;
+    try {
+      let consecutiveTimeouts = 0;
+      while (!requireClrReference(subscription).isStopRequested) {
+        if (generation !== this.sessionGeneration || !this.isConnected)
+          throw this.createException(operation, S7Consts.errTCPNotConnected);
+        const timeout = requireClrReference(options).notificationTimeout + 1000;
+        const result = await this.runWithTimeoutAsync(operation,
+          () => this.operationTimeout.run(timeout, () => this.operationAttempt.run({ timeout: this.config.requestTimeout,
+            generation, expired: false }, () => this.run(operation, () => generation === this.sessionGeneration
+              ? this.protocolSession.waitForTisTraceNotifications(objectId, options.notificationTimeoutMilliseconds)
+              : Promise.resolve({ result: S7Consts.errTCPNotConnected, notifications: [] }), undefined, false))), timeout);
+        if (generation !== this.sessionGeneration)
+          throw this.createException(operation, S7Consts.errTCPNotConnected);
+        if (result.result === S7Consts.errCliJobTimeout || result.result === S7Consts.errTCPReceiveTimeout) {
+          consecutiveTimeouts++;
+          if (options.maxConsecutiveTimeoutsBeforeFault > 0 && consecutiveTimeouts >= options.maxConsecutiveTimeoutsBeforeFault)
+            throw this.createException(operation, result.result);
+          continue;
+        }
+        this.throwIfError(operation, result.result);
+        consecutiveTimeouts = 0;
+        for (const notification of result.notifications ?? []) subscription.publish(notification);
+      }
+    } catch (error) {
+      const wrapped = error instanceof S7CommPlusException ? error : new S7CommPlusConnectionException(operation, this.endpoint,
+        S7Consts.errCliFunctionRefused, true, `Trace notification failed for PLC ${this.endpoint}.`, error as Error);
+      this.raiseCommunicationError(wrapped);
+      if (wrapped.isTransient) this.stateChanged('faulted', wrapped);
+      requireClrReference(subscription).markFaulted(wrapped);
+      throw wrapped;
+    } finally {
+      await this.tryDeleteSubscriptionAsync('DeleteTisTraceSubscription', subscription, options,
+        () => this.protocolSession.deleteTisTraceSubscription(objectId), generation);
+    }
+  }
+  private async tryDeleteSubscriptionAsync(operation: string, subscription: S7CommPlusSubscription,
+    options: S7CommPlusSubscriptionOptions, deleteSubscription: () => Promise<number>, generation = this.sessionGeneration): Promise<void> {
+    if (!requireClrReference(options).deleteOnStop || generation !== this.sessionGeneration || !this.transport || this.sessionInvalidated) return;
+    const fault = requireClrReference(subscription).faultException;
+    if (fault && S7CommPlusErrorClassifier.isConnectionDefinitelyClosed(fault.errorCode)) {
+      this.logClientMessage('debug', `Skipping ${operation} for ${this.endpoint} because the subscription already observed connection loss ${fault.errorCode}.`);
+      return;
+    }
+    try {
+      const result = await this.runWithTimeoutAsync(operation, () => this.run(operation,
+        () => generation === this.sessionGeneration ? deleteSubscription() : Promise.resolve(0), undefined, false), this.config.disconnectTimeout);
+      if (result !== 0) {
+        const exception = S7CommPlusErrorClassifier.createException(operation, this.endpoint, result, this.protocolSession.lastErrorDetail);
+        this.raiseCommunicationError(exception); subscription.markFaulted(exception);
+        this.logClientMessage('warning', `PLC subscription delete for ${this.endpoint} returned error ${result}.`);
+      }
+    } catch (error) {
+      if (!(error instanceof S7CommPlusException)) throw error;
+      this.raiseCommunicationError(error); subscription.markFaulted(error);
+      this.logClientMessage('warning', `PLC subscription delete for ${this.endpoint} failed or timed out.`, error);
+    }
+  }
+  getActiveAlarms(languageId: number, textListResolver: ((name: string, value: bigint, languageId: number) => string | null) | null = null, signal?: AbortSignal) {
+    return this.executeReadOperationAsync('getActiveAlarms', () => this.protocolSession.getActiveAlarms(languageId, textListResolver), signal);
+  }
+  getActiveAlarmsAsync(signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]>;
+  getActiveAlarmsAsync(languageId: number, signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]>;
+  getActiveAlarmsAsync(textLists: S7CommPlusTextListCatalog | null, signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]>;
+  getActiveAlarmsAsync(languageId: number, textLists: S7CommPlusTextListCatalog | null, signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]>;
+  getActiveAlarmsAsync(languageOrCatalogOrSignal: number | S7CommPlusTextListCatalog | AbortSignal | null = 0,
+    catalogOrSignal?: S7CommPlusTextListCatalog | AbortSignal | null, signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]> {
+    const languageId = typeof languageOrCatalogOrSignal === 'number' ? languageOrCatalogOrSignal : 0;
+    if (!Number.isInteger(languageId) || languageId < 0 || languageId > 0x7fffffff)
+      throw Object.assign(new RangeError("Language ids must be positive LCID values. (Parameter 'languageId')"), { name: 'ArgumentOutOfRangeException', paramName: 'languageId' });
+    const cancellation = languageOrCatalogOrSignal instanceof AbortSignal ? languageOrCatalogOrSignal
+      : catalogOrSignal instanceof AbortSignal ? catalogOrSignal : signal;
+    const catalog = typeof languageOrCatalogOrSignal === 'number' ? catalogOrSignal instanceof AbortSignal ? null : catalogOrSignal ?? null
+      : languageOrCatalogOrSignal instanceof AbortSignal ? null : languageOrCatalogOrSignal;
+    if (catalog !== null && !(catalog instanceof S7CommPlusTextListCatalog)) throw new TypeError('Text-list catalog required');
+    return this.getActiveAlarmsCoreAsync(languageId, S7CommPlusClient.createTextListResolver(catalog), cancellation);
+  }
+  private getActiveAlarmsCoreAsync(alarmTextLanguageId: number,
+    textListResolver: ((name: string, value: bigint, languageId: number) => string | null) | null,
+    signal?: AbortSignal): Promise<readonly S7CommPlusAlarm[]> {
+    return this.executeReadOperationAsync('GetActiveAlarms', async () => {
+      const { result, alarmList } = await this.protocolSession.getActiveAlarms(alarmTextLanguageId, textListResolver);
+      this.throwIfError('GetActiveAlarms', result);
+      return (alarmList ?? []).filter((alarm): alarm is S7CommPlusAlarm => alarm !== null);
+    }, signal);
+  }
+  private static createTextListResolver(textLists: S7CommPlusTextListCatalog | null): ((name: string, value: bigint, languageId: number) => string | null) | null {
+    return textLists === null ? null : (name, value, languageId) => textLists.resolveText(name, value, languageId);
+  }
+  getTextListsAsync(signal?: AbortSignal): Promise<S7CommPlusTextListCatalog>;
+  getTextListsAsync(languageIds: Iterable<number> | null, signal?: AbortSignal): Promise<S7CommPlusTextListCatalog>;
+  getTextListsAsync(languageIdsOrSignal: Iterable<number> | AbortSignal | null = null, signal?: AbortSignal): Promise<S7CommPlusTextListCatalog> {
+    const cancellation = languageIdsOrSignal instanceof AbortSignal ? languageIdsOrSignal : signal;
+    const languageIds = languageIdsOrSignal instanceof AbortSignal ? [] : [...(languageIdsOrSignal ?? [])];
+    if (languageIds.some(id => !Number.isInteger(id) || id < 0 || id > 0xffff))
+      throw Object.assign(new RangeError("Language ids must be positive LCID values. (Parameter 'languageIds')"), { name: 'ArgumentOutOfRangeException', paramName: 'languageIds' });
+    return this.executeReadOperationAsync('GetTextLists', async () => {
+      const { result, catalog } = await this.protocolSession.getTextLists(languageIds);
+      this.throwIfError('GetTextLists', result); return catalog ?? S7CommPlusTextListCatalog.empty;
+    }, cancellation);
+  }
+  exploreASAlarms(languageId: number, signal?: AbortSignal) {
+    return this.executeReadOperationAsync('exploreASAlarms', async () => {
+      const alarms = new Map<bigint, AlarmData>();
+      const result = await this.alarmBrowse.exploreASAlarms(alarms, languageId);
+      return { result, alarms };
+    }, signal);
+  }
+  getCpuCycleTime(signal?: AbortSignal) { return this.executeReadOperationAsync('getCpuCycleTime', () => this.protocolSession.getCpuCycleTime(), signal); }
+  getCpuMemoryUsage(signal?: AbortSignal) { return this.executeReadOperationAsync('getCpuMemoryUsage', () => this.protocolSession.getCpuMemoryUsage(), signal); }
+  getCpuInfo(signal?: AbortSignal) { return this.executeReadOperationAsync('getCpuInfo', () => this.protocolSession.getCpuInfo(), signal); }
+  browseBlocks(signal?: AbortSignal) { return this.executeReadOperationAsync('browseBlocks', () => this.protocolSession.browseBlocks(), signal); }
+  getBlockContent(relationId: number, signal?: AbortSignal) { return this.executeReadOperationAsync('getBlockContent', () => this.protocolSession.getBlockContent(relationId), signal); }
+  getPlcStructureXml(signal?: AbortSignal) { return this.executeReadOperationAsync('getPlcStructureXml', () => this.protocolSession.getPlcStructureXml(), signal); }
+  getSymbolComments(relationId: number, signal?: AbortSignal) { return this.executeReadOperationAsync('getSymbolComments', () => this.protocolSession.getSymbolComments(relationId), signal, this.config.browseTimeout); }
+  private raiseCommunicationError(exception: S7CommPlusException): void {
+    try { this.emit('communicationError', new S7CommPlusCommunicationErrorEventArgs(exception)); }
+    catch (error) { this.recordClientCallbackFailure(error); throw error; }
+  }
+  private stateChanged(state: typeof this.currentState, exception: Error | null = null): void {
+    if (this.currentState === state) return;
+    const oldState = this.state; this.currentState = state;
+    try { this.emit('connectionStateChanged', new S7CommPlusConnectionStateChangedEventArgs(oldState, this.state, exception)); }
+    catch (error) { this.recordClientCallbackFailure(error); throw error; }
+  }
+  private recordClientCallbackFailure(error: unknown): void {
+    if ((typeof error === 'object' && error !== null) || typeof error === 'function') this.clientCallbackFailures.getStore()?.add(error as object);
+  }
+  private isClientCallbackFailure(error: unknown): boolean {
+    return ((typeof error === 'object' && error !== null) || typeof error === 'function') && this.clientCallbackFailures.getStore()?.has(error as object) === true;
+  }
+  private logClientMessage(level: string, message: string, error?: Error): void {
+    try { this.legacyOptions.logger?.log(level, message, error); }
+    catch (failure) { this.recordClientCallbackFailure(failure); throw failure; }
+  }
+  private close(error?: Error): void {
+    this.sessionInvalidated = true;
+    this.negotiatedMode = null;
+    this.sessionGeneration++;
+    const classified = error ? this.classifyOperationError('Receive', error) : null;
+    this.protocolSession.closeTransport(this.config.disconnectTimeout,
+      classified instanceof S7CommPlusException ? classified.errorCode
+        : error instanceof ProtocolError ? S7Consts.errIsoInvalidPDU : S7Consts.errTCPNotConnected,
+      error ?? new Error('Connection closed'));
+    this.protocolSession.resetNotifications(classified instanceof S7CommPlusException ? classified.errorCode
+      : error instanceof ProtocolError ? S7Consts.errIsoInvalidPDU : S7Consts.errTCPNotConnected);
+    if (!error) this.stateChanged('disconnected');
+  }
+  private executeReadOperationAsync<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal, timeout = this.config.requestTimeout): Promise<T> {
+    return this.executeOperationAsync(operation, true, action, timeout, signal);
+  }
+  private executeSessionOperationAsync<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.executeOperationAsync(operation, false, action, this.config.requestTimeout, signal);
+  }
+  private executeWriteOperationAsync<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!this.config.enableWrites) throw new S7CommPlusWriteDisabledException(this.endpoint);
+    return this.executeOperationAsync(operation, false, action, this.config.requestTimeout, signal);
+  }
+  private executeOperationAsync<T>(operation: string, allowReconnect: boolean, action: () => Promise<T>, timeout: number, signal?: AbortSignal): Promise<T> {
+    const effectiveTimeout = this.operationTimeout.getStore() ?? timeout;
+    return this.run(operation, async () => {
+      try { return await action(); }
+      catch (cause) { throw this.classifyOperationBodyError(operation, cause, effectiveTimeout); }
+    }, signal, true, undefined, allowReconnect, timeout);
+  }
+  private run<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal, requireConnection = true,
+    onGateAcquired?: () => void, allowReconnect = false, requestTimeout = this.config.requestTimeout): Promise<T> {
+    const ownsOperationAttempts = ['CreateTagSubscription', 'CreateAlarmSubscription', 'CreateTisWatchSubscription', 'CreateTisTraceSubscription'].includes(operation);
+    // Ordinary calls check the client first; subscription creation and invalidation
+    // encounter the disposed gate first. Retain its C# diagnostic name without a CLR dependency.
+    if (operation !== 'disconnect') {
+      try { this.throwIfDisposed(ownsOperationAttempts || operation === 'InvalidateSymbolCatalog'
+        ? 'System.Threading.SemaphoreSlim' : 'S7CommPlusClient'); }
+      catch (error) { return Promise.reject(error); }
+    }
+    let gateAcquired = false;
+    const subscriptionCleanup = ['DeleteTagSubscription', 'DeleteAlarmSubscription', 'DeleteTisWatchSubscription', 'DeleteTisTraceSubscription'].includes(operation);
+    const dedicated = operation === 'connect' || operation === 'disconnect'
+      || operation === 'WaitForTisWatchNotifications' || operation === 'WaitForTisTraceNotifications' || subscriptionCleanup;
+    const timeout = operation === 'connect' ? this.config.connectTimeout * (this.config.securityMode === S7CommPlusSecurityMode.Auto ? 2 : 1)
+      : operation === 'disconnect' || subscriptionCleanup ? this.config.disconnectTimeout
+      : this.operationTimeout.getStore() ?? requestTimeout;
+    const next = this.queue.then(() => this.clientCallbackFailures.run(new WeakSet(), async () => {
+      this.throwIfDisposed('System.Threading.SemaphoreSlim');
+      signal?.throwIfAborted();
+      gateAcquired = true;
+      onGateAcquired?.();
+      this.throwIfDisposed();
+      try {
+        if (requireConnection) await this.ensureConnectedCoreAsync(signal);
+        // Disconnect owns its cleanup deadline; subscription creation owns its C# operation attempts.
+        try { return operation === 'disconnect' || ownsOperationAttempts
+          ? await action() : await this.runOperationAttempt(operation, action, timeout, dedicated, signal); }
+        catch (cause) {
+          if (!this.isClientCallbackFailure(cause) && (cause instanceof ProtocolError || cause instanceof RangeError)) this.close(cause);
+          const error = this.classifyOperationError(operation, cause);
+          if (!allowReconnect || !requireConnection || !this.config.autoReconnect
+            || !(error instanceof S7CommPlusException) || !error.isTransient) throw error;
+          this.raiseCommunicationError(error);
+          this.logClientMessage('warning', `Transient ${operation} failure for ${this.endpoint}; reconnecting and retrying once.`, error);
+          await this.reconnectCore(signal);
+          return await this.runOperationAttempt(operation, action, timeout, dedicated, signal);
+        }
+      }
+      catch (cause) {
+        if (!this.isClientCallbackFailure(cause) && (cause instanceof ProtocolError || cause instanceof RangeError)) this.close(cause);
+        const error = this.classifyOperationError(operation, cause);
+        if (requireConnection && error instanceof S7CommPlusException) {
+          this.raiseCommunicationError(error);
+          if (error.isTransient) this.stateChanged('faulted', error);
+        }
+        throw error;
+      }
+    }));
+    this.queue = next.catch(() => {});
+    if (!signal) return next;
+    // Cancel the public wait promptly even while another operation owns the gate.
+    // The queued action still checks the signal before acquiring any session state.
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => {
+        if (!gateAcquired) reject(signal.reason ?? new DOMException('Operation aborted', 'AbortError'));
+      };
+      if (signal.aborted) { abort(); return; }
+      signal.addEventListener('abort', abort, { once: true });
+      next.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+  private async runOperationAttemptAsync<T>(operation: string, action: () => Promise<T>, timeout: number, signal?: AbortSignal): Promise<T> {
+    // Async-local timeout changes restore the caller's session defaults after this attempt, as in C#.
+    return this.operationAttempt.run({ timeout: Math.ceil(timeout), generation: this.sessionGeneration, expired: false },
+      () => this.runWithTimeoutAsync(operation, action, timeout, signal));
+  }
+  private async runOperationAttempt<T>(operation: string, action: () => Promise<T>, timeout: number, dedicated: boolean, signal?: AbortSignal): Promise<T> {
+    let cancelDeadline: (() => void) | undefined;
+    let abort: (() => void) | undefined;
+    const context = { timeout: dedicated ? Math.max(1, Math.trunc(this.config.requestTimeout)) : Math.ceil(timeout),
+      generation: operation === 'connect' ? undefined : this.sessionGeneration, expired: false };
+    const cancellation = signal ? new Promise<never>((_resolve, reject) => {
+      abort = () => {
+        context.expired = true;
+        const name = operation === 'connect' ? 'Connect' : operation;
+        const error = new S7CommPlusConnectionException(name, this.endpoint, S7Consts.errCliFunctionRefused, true,
+          `${name} failed for PLC ${this.endpoint}.`, signal.reason);
+        reject(error);
+        if (operation !== 'WaitForTisWatchNotifications' && operation !== 'WaitForTisTraceNotifications'
+          && !['DeleteTagSubscription', 'DeleteAlarmSubscription', 'DeleteTisWatchSubscription', 'DeleteTisTraceSubscription'].includes(operation)) this.close(error);
+      };
+      if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
+    }) : undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      cancelDeadline = scheduleOperationDeadline(() => {
+        context.expired = true;
+        const error = new S7CommPlusTimeoutException(operation, this.endpoint, S7Consts.errCliJobTimeout,
+          `${operation} timed out after ${formatTimeSpanMilliseconds(timeout)}.`,
+          Object.assign(new Error('The operation has timed out.'), { name: 'TimeoutException' }));
+        if (operation !== 'WaitForTisWatchNotifications' && operation !== 'WaitForTisTraceNotifications'
+          && !['DeleteTagSubscription', 'DeleteAlarmSubscription', 'DeleteTisWatchSubscription', 'DeleteTisTraceSubscription'].includes(operation)) this.close(error);
+        reject(error);
+      }, timeout);
+    });
+    try {
+      return await Promise.race([...(cancellation ? [cancellation] : []), this.operationAttempt.run(context, action), deadline]);
+    } finally { cancelDeadline?.(); if (abort) signal?.removeEventListener('abort', abort); }
+  }
+  private async runWithTimeoutAsync<T>(operation: string, action: () => Promise<T>, timeout: number, signal?: AbortSignal): Promise<T> {
+    let cancelDeadline: (() => void) | undefined;
+    let abort: (() => void) | undefined;
+    const cancellationMarker = Symbol('operation cancellation');
+    const cancellation = signal ? new Promise<never>((_resolve, reject) => {
+      // An arbitrary caller reason may itself be a PLC exception; keep cancellation distinct.
+      abort = () => reject(cancellationMarker);
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    }) : undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      cancelDeadline = scheduleOperationDeadline(() => reject(new S7CommPlusTimeoutException(operation, this.endpoint,
+        S7Consts.errCliJobTimeout, `${operation} timed out after ${formatTimeSpanMilliseconds(timeout)}.`,
+        Object.assign(new Error('The operation has timed out.'), { name: 'TimeoutException' }))), timeout);
+    });
+    try {
+      requireClrArgument(action, 'function');
+      return await Promise.race([Promise.resolve().then(action), deadline, ...(cancellation ? [cancellation] : [])]);
+    }
+    catch (error) {
+      if (error instanceof S7CommPlusException) throw error;
+      if ((error as Error)?.name === 'TimeoutException') throw new S7CommPlusTimeoutException(operation, this.endpoint,
+        S7Consts.errCliJobTimeout, `${operation} timed out after ${formatTimeSpanMilliseconds(timeout)}.`, error as Error);
+      throw new S7CommPlusConnectionException(operation, this.endpoint, S7Consts.errCliFunctionRefused, true,
+        `${operation} failed for PLC ${this.endpoint}.`, (error === cancellationMarker ? signal?.reason : error) as Error);
+    } finally { cancelDeadline?.(); if (abort) signal?.removeEventListener('abort', abort); }
+  }
+  private classifyOperationError(operation: string, cause: unknown): Error {
+    if (cause instanceof S7CommPlusError || cause instanceof S7CommPlusException) return cause;
+    // Preserve C#'s typed catch boundaries for callbacks outside protocol calls.
+    if (this.isClientCallbackFailure(cause)) return cause as Error;
+    const message = (cause as Error).message, code = (cause as NodeJS.ErrnoException).code;
+    let errorCode: number | undefined;
+    if (code === 'ECONNRESET' || message === 'PLC transport closed' || message === 'TLS connection closed') errorCode = S7Consts.errTCPConnectionReset;
+    else if (code === 'ECONNREFUSED') errorCode = S7Consts.errTCPConnectionFailed;
+    else if (code === 'ETIMEDOUT' || message === 'PLC connection timed out') errorCode = S7Consts.errTCPConnectionTimeout;
+    else if (message.startsWith('PLC request timed out')) errorCode = S7Consts.errCliJobTimeout;
+    else if (message === 'Legacy packet digest mismatch') errorCode = S7Consts.errS7CommPlusDigestMismatch;
+    else if (message === 'Legacy request exceeds single-frame payload limit') errorCode = S7Consts.errS7CommPlusLegacyRequestTooLarge;
+    else if (cause instanceof ProtocolError) errorCode = S7Consts.errIsoInvalidPDU;
+    else if (message === 'Client is not connected') errorCode = S7Consts.errTCPNotConnected;
+    if (errorCode !== undefined) return S7CommPlusErrorClassifier.createException(operation, this.endpoint, errorCode, message);
+    return new S7CommPlusConnectionException(operation, this.endpoint, S7Consts.errCliFunctionRefused, true,
+      `${operation} failed for PLC ${this.endpoint}.`, cause as Error);
+  }
+  private classifyOperationBodyError(operation: string, cause: unknown, timeout: number): Error {
+    if (cause instanceof S7CommPlusException || this.isClientCallbackFailure(cause)) return cause as Error;
+    if ((cause as Error)?.name === 'TimeoutException') return new S7CommPlusTimeoutException(operation, this.endpoint,
+      S7Consts.errCliJobTimeout, `${operation} timed out after ${formatTimeSpanMilliseconds(timeout)}.`, cause as Error);
+    // A thrown decoder exception crosses RunWithTimeoutAsync's generic catch in C#.
+    // A returned invalid-PDU status is already a typed, nontransient PLC exception.
+    if (cause instanceof ProtocolError || cause instanceof RangeError) return new S7CommPlusConnectionException(operation,
+      this.endpoint, S7Consts.errCliFunctionRefused, true, `${operation} failed for PLC ${this.endpoint}.`, cause);
+    return this.classifyOperationError(operation, cause);
+  }
+  connect(signal?: AbortSignal): Promise<void> {
+    return this.run('connect', () => this.connectCore(signal), signal, false);
+  }
+  private async ensureConnectedCoreAsync(signal?: AbortSignal): Promise<void> {
+    if (this.isConnected) return;
+    if (!this.connectOnDemand) throw new Error('Client is not connected');
+    await this.runOperationAttempt('connect', () => this.connectCore(signal),
+      this.config.connectTimeout * (this.config.securityMode === S7CommPlusSecurityMode.Auto ? 2 : 1), true, signal);
+  }
+  private async connectCore(signal?: AbortSignal, connectingState: 'connecting' | 'reconnecting' = 'connecting'): Promise<void> {
+      if (this.isConnected) return;
+      this.stateChanged(connectingState);
+      this.sessionCreated = true;
+      this.logClientMessage('information', `Connecting to PLC ${this.endpoint}.`);
+      const attempt = this.operationAttempt.getStore();
+      try {
+        const result = await this.protocolSession.connect({ ...this.config, connectTimeout: Math.max(1, Math.trunc(this.config.connectTimeout)) }, this.legacyOptions, signal, () => {
+          if (attempt?.expired) throw new Error('Operation deadline expired');
+          this.stateChanged(connectingState); this.sessionInvalidated = false;
+        }, this.config.securityMode);
+        if (attempt?.expired) return;
+        if (typeof result === 'number' && result !== 0) {
+          const exception = this.createException('Connect', result);
+          this.sessionCreated = false;
+          throw exception;
+        }
+        signal?.throwIfAborted(); this.negotiatedMode = this.protocolSession.negotiatedSecurityMode; this.stateChanged('connected');
+        this.tagsPerReadRequestMax = this.tagsPerWriteRequestMax = 20;
+        this.logClientMessage('information', `Connected to PLC ${this.endpoint}.`);
+      } catch (e) {
+        const error = this.classifyOperationBodyError('Connect', e,
+          this.config.connectTimeout * (this.config.securityMode === S7CommPlusSecurityMode.Auto ? 2 : 1));
+        if (!attempt?.expired && !this.isClientCallbackFailure(e)) this.close(error);
+        throw error;
+      }
+  }
+  disconnect(signal?: AbortSignal): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return this.run('disconnect', () => this.disconnectCore(signal), signal, false);
+  }
+  private async reconnectCore(signal?: AbortSignal): Promise<void> {
+    this.stateChanged('reconnecting');
+    await this.disconnectCore(signal);
+    await this.runOperationAttempt('connect', () => this.connectCore(signal, 'reconnecting'),
+      this.config.connectTimeout * (this.config.securityMode === S7CommPlusSecurityMode.Auto ? 2 : 1), true, signal);
+  }
+  private async disconnectCore(signal?: AbortSignal): Promise<void> {
+    if (!this.sessionCreated && !this.transport && this.currentState === 'disconnected') return;
+    const sessionExists = this.sessionCreated || this.transport !== undefined;
+    this.stateChanged('disconnecting');
+    this.sessionCreated = false;
+    let failure: Error | undefined;
+    try {
+      if (sessionExists) {
+        try {
+          const result = await this.runOperationAttempt('Disconnect', async () => {
+            try {
+              // C# starts the captured disconnect body even when WaitAsync has
+              // already observed cancellation. Transport ownership guards keep
+              // its late cleanup separate from a replacement connection.
+              return await this.protocolSession.tryDisconnect(Math.max(1, Math.trunc(this.config.disconnectTimeout)));
+            } catch (cause) { throw this.classifyOperationBodyError('Disconnect', cause, this.config.disconnectTimeout); }
+          }, this.config.disconnectTimeout, true, signal);
+          if (result !== 0) {
+            // C# detaches the session before disconnecting, so its error has no session detail.
+            const exception = S7CommPlusErrorClassifier.createException('Disconnect', this.endpoint, result);
+            this.raiseCommunicationError(exception);
+            this.logClientMessage('warning', `PLC disconnect for ${this.endpoint} returned error ${result}.`);
+          }
+        } catch (cause) {
+          const classified = this.classifyOperationError('Disconnect', cause);
+          if (this.isClientCallbackFailure(cause) && !(classified instanceof S7CommPlusException)) throw cause;
+          const exception = classified instanceof S7CommPlusException ? classified
+            : new S7CommPlusConnectionException('Disconnect', this.endpoint, S7Consts.errCliFunctionRefused, true,
+              `Disconnect failed for PLC ${this.endpoint}.`, classified);
+          this.raiseCommunicationError(exception);
+          this.logClientMessage('warning', `PLC disconnect for ${this.endpoint} failed or timed out.`, exception);
+        }
+      }
+      this.stateChanged('disconnected');
+    } catch (cause) { failure = cause as Error; throw cause; }
+    finally { this.close(failure); }
+  }
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    let failure: Error | undefined;
+    try { await this.disconnect(); }
+    catch (error) {
+      failure = error as Error;
+      this.logClientMessage('warning', `Error while disposing S7CommPlusClient for ${this.endpoint}.`, failure);
+    } finally {
+      this.disposed = true;
+      // Native sockets still need releasing when a callback interrupted C#'s state transition.
+      this.close(failure);
+    }
+  }
+  async [Symbol.asyncDispose](): Promise<void> { await this.dispose(); }
+  connectAsync(signal?: AbortSignal): Promise<void> { return this.connect(signal); }
+  disconnectAsync(signal?: AbortSignal): Promise<void> { return this.disposed ? Promise.resolve() : this.disconnect(signal); }
+  disposeAsync(): Promise<void> { return this.dispose(); }
+  private throwIfDisposed(objectName = 'S7CommPlusClient'): void {
+    if (!this.disposed) return;
+    const error = new Error(`Cannot access a disposed object.\nObject name: '${objectName}'.`);
+    error.name = 'ObjectDisposedException';
+    throw Object.assign(error, { objectName });
+  }
+  readAsync(addresses: Iterable<ItemAddress>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusReadResult>>;
+  readAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusTagReadResult>>;
+  async readAsync(items: Iterable<ItemAddress | PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusReadResult | S7CommPlusTagReadResult>> {
+    if (items == null) throw new TypeError('Addresses or tags are required');
+    const list = [...items];
+    if (!list.length) return new S7CommPlusBatchResult([]);
+    if (list.some(item => item == null)) throw new TypeError('Read list cannot contain null entries.');
+    if (list[0] instanceof PlcTag) {
+      if (!list.every(item => item instanceof PlcTag)) throw new TypeError('Read list must contain only tags or only addresses.');
+      return this.readTagsAsync(list as PlcTag[], signal);
+    }
+    if (!list.every(item => item instanceof ItemAddress)) throw new TypeError('Read list must contain only tags or only addresses.');
+    const addresses = list as ItemAddress[];
+    return this.executeReadOperationAsync('Read', async () => {
+      const { result, values, errors } = await this.protocolSession.readValues(addresses);
+      this.throwIfError('Read', result);
+      return new S7CommPlusBatchResult(addresses.map((address, index) =>
+        new S7CommPlusReadResult(address, values[index] ?? null, errors[index] ?? 0xffffffffffffffffn)));
+    }, signal);
+  }
+  writeAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>>;
+  writeAsync(addresses: Iterable<ItemAddress>, values: Iterable<ProtocolValue>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>>;
+  async writeAsync(items: Iterable<PlcTag | ItemAddress>, valuesOrSignal?: Iterable<ProtocolValue> | AbortSignal,
+    signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>> {
+    if (valuesOrSignal === undefined || valuesOrSignal instanceof AbortSignal)
+      return this.writeTagsAsync(items as Iterable<PlcTag>, valuesOrSignal);
+    if (items == null) throw new TypeError('Addresses are required');
+    if (valuesOrSignal == null) throw new TypeError('Values are required');
+    const addresses = [...items] as ItemAddress[], values = [...valuesOrSignal];
+    if (addresses.length !== values.length) throw new TypeError('Address and value counts must match.');
+    if (!addresses.length) return new S7CommPlusBatchResult([]);
+    return this.executeWriteOperationAsync('Write', async () => {
+      const { result, errors } = await this.protocolSession.writeValues(addresses, values);
+      this.throwIfError('Write', result);
+      return new S7CommPlusBatchResult(addresses.map((address, index) =>
+        new S7CommPlusWriteResult(address, errors[index] ?? 0xffffffffffffffffn)));
+    }, signal);
+  }
+  read(addresses: readonly ItemAddress[], signal?: AbortSignal): Promise<ReadResult[]> {
+    const copy = addresses.map(a => new ItemAddress(a.accessArea, a.accessSubArea, a.copyLocalIds(), a.symbolCrc));
+    return this.executeReadOperationAsync('read', async () => {
+      signal?.throwIfAborted(); return this.readCore(copy);
+    }, signal);
+  }
+  browse(expandPrimitiveArrayElements = true, signal?: AbortSignal) {
+    return this.executeReadOperationAsync('browse', () => this.protocolSession.browseVariables(expandPrimitiveArrayElements), signal, this.config.browseTimeout);
+  }
+  browseAsync(signal?: AbortSignal): Promise<readonly VarInfo[]>;
+  browseAsync(options: S7CommPlusBrowseOptions | null, signal?: AbortSignal): Promise<readonly VarInfo[]>;
+  browseAsync(optionsOrSignal: S7CommPlusBrowseOptions | AbortSignal | null = new S7CommPlusBrowseOptions(), signal?: AbortSignal): Promise<readonly VarInfo[]> {
+    const options = optionsOrSignal instanceof AbortSignal ? new S7CommPlusBrowseOptions() : optionsOrSignal;
+    if (optionsOrSignal instanceof AbortSignal) signal = optionsOrSignal;
+    const expand = requireClrArgument(options, 'options').expandPrimitiveArrayElements;
+    return this.executeReadOperationAsync('Browse', async () => {
+      const reply = await this.protocolSession.browseVariables(expand); this.throwIfError('Browse', reply.result); return reply.varInfoList ?? [];
+    }, signal, this.config.browseTimeout);
+  }
+  private throwIfError(operation: string, result: number): void {
+    if (result !== 0) throw this.createException(operation, result);
+  }
+  private throwIfTisWatchError(operation: string, errorCode: number): void {
+    if (errorCode === 0) return;
+    throw this.createTisWatchException(operation, errorCode);
+  }
+  private createTisWatchException(operation: string, errorCode: number): S7CommPlusException {
+    const diagnostic = this.protocolSession.lastTisWatchDiagnostic;
+    const effectiveOperation = isNullOrWhiteSpace(diagnostic) ? operation : `${operation}: ${diagnostic}`;
+    return this.createException(effectiveOperation, errorCode);
+  }
+  private throwIfAlarmSubscriptionError(operation: string, errorCode: number): void {
+    if (errorCode === 0) return;
+    throw this.createAlarmSubscriptionException(operation, errorCode);
+  }
+  private createAlarmSubscriptionException(operation: string, errorCode: number): S7CommPlusException {
+    const diagnostic = this.protocolSession.lastAlarmSubscriptionDiagnostic;
+    const effectiveOperation = isNullOrWhiteSpace(diagnostic) ? operation : `${operation}: ${diagnostic}`;
+    return this.createException(effectiveOperation, errorCode);
+  }
+  private createException(operation: string, errorCode: number): S7CommPlusException {
+    return S7CommPlusErrorClassifier.createException(operation, this.endpoint, errorCode, this.protocolSession.lastErrorDetail);
+  }
+  private get endpoint(): string { return `${this.config.address}:${this.config.port}`; }
+  getCpuInfoAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetCpuInfo', async () => { const r = await this.protocolSession.getCpuInfo(); this.throwIfError('GetCpuInfo', r.result); return r.cpuInfo; }, signal);
+  }
+  getOnlineCapabilitiesAsync(signal?: AbortSignal): Promise<Buffer> {
+    return this.executeReadOperationAsync('GetOnlineCapabilities', async () => {
+      const { result, capabilities } = await this.protocolSession.getOnlineCapabilities();
+      this.throwIfError('GetOnlineCapabilities', result);
+      return capabilities ?? emptyByteArray;
+    }, signal);
+  }
+  getCommunicationResourcesAsync(signal?: AbortSignal): Promise<S7CommPlusCommunicationResources> {
+    return this.executeReadOperationAsync('GetCommunicationResources', async () => {
+      const { result, resources } = await this.protocolSession.getCommunicationResources();
+      this.throwIfError('GetCommunicationResources', result);
+      const snapshot = new S7CommPlusCommunicationResources(resources);
+      this.tagsPerReadRequestMax = Math.max(1, snapshot.tagsPerReadRequestMax);
+      this.tagsPerWriteRequestMax = Math.max(1, snapshot.tagsPerWriteRequestMax);
+      return snapshot;
+    }, signal);
+  }
+  getCpuStateAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetCpuState', async () => { const r = await this.protocolSession.getCpuState(); this.throwIfError('GetCpuState', r.result); return r.cpuState; }, signal);
+  }
+  getCpuCycleTimeAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetCpuCycleTime', async () => { const r = await this.protocolSession.getCpuCycleTime(); this.throwIfError('GetCpuCycleTime', r.result); return r.cycleTime; }, signal);
+  }
+  getCpuMemoryUsageAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetCpuMemoryUsage', async () => { const r = await this.protocolSession.getCpuMemoryUsage(); this.throwIfError('GetCpuMemoryUsage', r.result); return r.memoryUsage; }, signal);
+  }
+  getCpuCultureInfoAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetCpuCultureInfo', async () => { const r = await this.protocolSession.getCpuCultureInfo(); this.throwIfError('GetCpuCultureInfo', r.result); return r.cultureInfo; }, signal);
+  }
+  browseBlocksAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('BrowseBlocks', async () => { const r = await this.protocolSession.browseBlocks(); this.throwIfError('BrowseBlocks', r.result); return r.exploreData ?? []; }, signal);
+  }
+  getBlockContentAsync(relationId: number, signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetBlockContent', async () => { const r = await this.protocolSession.getBlockContent(relationId); this.throwIfError('GetBlockContent', r.result); return r.blockContent; }, signal);
+  }
+  getPlcStructureXmlAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetPlcStructureXml', async () => {
+      const r = await this.protocolSession.getPlcStructureXml(); this.throwIfError('GetPlcStructureXml', r.result);
+      return r.plcStructure ?? PlcStructureXmlParser.createSnapshot('');
+    }, signal);
+  }
+  browseBlockStructureAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('BrowseBlockStructure', async () => {
+      const r = await this.protocolSession.getPlcStructureXml(); this.throwIfError('BrowseBlockStructure', r.result);
+      try { return r.plcStructure?.structure ?? []; }
+      catch (error) {
+        throw new S7CommPlusConnectionException('BrowseBlockStructure', this.endpoint, S7Consts.errIsoInvalidPDU, false,
+          `BrowseBlockStructure failed for PLC ${this.endpoint}: PLC structure XML could not be parsed.`, error as Error);
+      }
+    }, signal);
+  }
+  getSymbolCommentsAsync(relationId: number, signal?: AbortSignal) {
+    if (relationId === 0) throw Object.assign(new RangeError("A PLC block or area relation ID is required. (Parameter 'relationId')"),
+      { name: 'ArgumentOutOfRangeException', paramName: 'relationId' });
+    if (!Number.isInteger(relationId) || relationId <= 0 || relationId > 0xffffffff) throw new RangeError('A PLC block or area relation ID is required.');
+    return this.executeReadOperationAsync('GetSymbolComments', async () => {
+      try { const r = await this.protocolSession.getSymbolComments(relationId); this.throwIfError('GetSymbolComments', r.result); return r.comments; }
+      catch (error) {
+        if (error instanceof S7CommPlusException) throw error;
+        throw new S7CommPlusConnectionException('GetSymbolComments', this.endpoint, S7Consts.errIsoInvalidPDU, false,
+          `GetSymbolComments failed for PLC ${this.endpoint}: PLC comment metadata could not be parsed.`, error as Error);
+      }
+    }, signal, this.config.browseTimeout);
+  }
+  getTypeInformation(exploreId: number, signal?: AbortSignal) {
+    return this.executeReadOperationAsync('getTypeInformation', () => this.protocolSession.getTypeInformation(exploreId), signal);
+  }
+  getListOfDatablocks(signal?: AbortSignal) { return this.executeReadOperationAsync('getListOfDatablocks', () => this.protocolSession.getListOfDatablocks(), signal); }
+  getPlcTagBySymbol(symbol: string, signal?: AbortSignal) { return this.executeReadOperationAsync('getPlcTagBySymbol', () => this.protocolSession.getPlcTagBySymbol(symbol), signal); }
+  getTagBySymbolAsync(symbol: string | null, signal?: AbortSignal): Promise<PlcTag> {
+    if (isNullOrWhiteSpace(symbol)) throw Object.assign(new TypeError("Symbol is required. (Parameter 'symbol')"), { name: 'ArgumentException', paramName: 'symbol' });
+    return this.executeReadOperationAsync('GetTagBySymbol', async () => {
+      let tag: PlcTag | null;
+      try { tag = await this.protocolSession.getPlcTagBySymbol(symbol!); }
+      catch (error) {
+        if (error instanceof S7CommPlusException) throw error;
+        const inner = error instanceof Error ? error : new Error(String(error));
+        if (['ArgumentException', 'ArgumentNullException', 'ArgumentOutOfRangeException', 'DecoderFallbackException'].includes(inner.name))
+          throw new S7CommPlusConnectionException('GetTagBySymbol', this.endpoint, S7Consts.errCliItemNotAvailable, false,
+            `PLC tag '${symbol}' has invalid symbolic array syntax: ${inner.message}`, inner);
+        throw new S7CommPlusConnectionException('GetTagBySymbol', this.endpoint, S7Consts.errCliFunctionRefused, true,
+          `Unexpected failure while resolving PLC tag '${symbol}': ${inner.message}`, inner);
+      }
+      if (tag == null) throw new S7CommPlusConnectionException('GetTagBySymbol', this.endpoint, S7Consts.errCliItemNotAvailable, false,
+        `PLC tag '${symbol}' could not be resolved.`);
+      return tag;
+    }, signal);
+  }
+  static createTagAccessorCatalog(variables: Iterable<VarInfo | null> | null, symbols: Iterable<string | null> | null, programStructureHash: string | null): S7CommPlusTagAccessorCatalog {
+    requireClrArgument(variables, 'variables');
+    S7CommPlusClient.validateProgramStructureHash(programStructureHash);
+    const requested = S7CommPlusClient.normalizeRequestedSymbols(symbols);
+    return new S7CommPlusTagAccessorCatalog(programStructureHash, requested,
+      S7CommPlusClient.resolveTagsBySymbols(S7CommPlusClient.createSymbolCatalog(variables!), requested));
+  }
+  createTagAccessorCatalogAsync(symbols: Iterable<string | null> | null, programStructureHash: string | null, signal?: AbortSignal): Promise<S7CommPlusTagAccessorCatalog> {
+    S7CommPlusClient.validateProgramStructureHash(programStructureHash);
+    const requested = S7CommPlusClient.normalizeRequestedSymbols(symbols);
+    if (!requested.size) return Promise.resolve(new S7CommPlusTagAccessorCatalog(programStructureHash, requested, new Map()));
+    return this.executeReadOperationAsync('CreateTagAccessorCatalog', async () => {
+      const { result, varInfoList } = await this.protocolSession.browseVariables(false);
+      this.throwIfError('CreateTagAccessorCatalog', result);
+      const catalog = S7CommPlusClient.createSymbolCatalog(varInfoList ?? []);
+      return new S7CommPlusTagAccessorCatalog(programStructureHash, requested, S7CommPlusClient.resolveTagsBySymbols(catalog, requested));
+    }, signal, this.config.browseTimeout);
+  }
+  getTagsBySymbolsAsync(symbols: Iterable<string | null> | null, signal?: AbortSignal): Promise<ReadonlyMap<string, PlcTag>> {
+    const requested = S7CommPlusClient.normalizeRequestedSymbols(symbols);
+    if (!requested.size) return Promise.resolve(new Map());
+    return this.executeReadOperationAsync('GetTagsBySymbols', async () => {
+      const catalog = await this.getOrCreateSymbolCatalog(this.protocolSession);
+      return S7CommPlusClient.resolveTagsBySymbols(catalog, requested);
+    }, signal, this.config.browseTimeout);
+  }
+  private static validateProgramStructureHash(hash: string | null): asserts hash is string {
+    requireClrArgument(hash, 'programStructureHash');
+    if (isNullOrWhiteSpace(hash)) throw Object.assign(new TypeError("A verified PLC program-structure hash is required. (Parameter 'programStructureHash')"),
+      { name: 'ArgumentException', paramName: 'programStructureHash' });
+  }
+  private static normalizeRequestedSymbols(symbols: Iterable<string | null> | null): Set<string> {
+    return SymbolCatalog.normalizeRequestedSymbols(symbols);
+  }
+  private static createSymbolCatalog(variables: Iterable<VarInfo | null>): Map<string, VarInfo> {
+    return SymbolCatalog.createSymbolCatalog(variables as Iterable<VarInfo>);
+  }
+  private static resolveTagsBySymbols(catalog: ReadonlyMap<string, VarInfo>, symbols: Iterable<string>): Map<string, PlcTag> {
+    const resolved = new Map<string, PlcTag>();
+    for (const symbol of symbols) {
+      if (catalog.has(symbol)) {
+        const tag = S7CommPlusProtocolSession.createResolvedPlcTag(catalog.get(symbol)!);
+        if (tag !== null) resolved.set(symbol, tag);
+      } else {
+        const tag = this.tryResolveAggregateArrayElement(catalog, symbol);
+        if (tag !== null) resolved.set(symbol, tag);
+      }
+    }
+    return resolved;
+  }
+  private static tryResolveAggregateArrayElement(catalog: ReadonlyMap<string, VarInfo>, symbol: string): PlcTag | null {
+    return SymbolCatalog.tryResolveAggregateArrayElement(catalog, symbol);
+  }
+  private async getOrCreateSymbolCatalog(session: typeof this.protocolSession): Promise<ReadonlyMap<string, VarInfo>> {
+    if (this.symbolCatalog !== null) return this.symbolCatalog;
+    const { result, varInfoList } = await session.browseVariables(false);
+    this.throwIfError('GetTagsBySymbols', result);
+    this.symbolCatalog = S7CommPlusClient.createSymbolCatalog(varInfoList ?? []);
+    return this.symbolCatalog;
+  }
+  invalidateSymbolCatalogAsync(signal?: AbortSignal): Promise<void> {
+    return this.run('InvalidateSymbolCatalog', async () => { this.symbolCatalog = null; }, signal, false);
+  }
+  stopCpuAsync(signal?: AbortSignal): Promise<void> { return this.setCpuOperatingStateAsync('StopCpu', 1, signal); }
+  startCpuAsync(signal?: AbortSignal): Promise<void> { return this.setCpuOperatingStateAsync('StartCpu', 3, signal); }
+  private async setCpuOperatingStateAsync(operation: string, state: number, signal?: AbortSignal): Promise<void> {
+    await this.executeWriteOperationAsync(operation, async () => {
+      const error = await this.protocolSession.setCpuOperatingState(state);
+      this.throwIfError(operation, error);
+    }, signal);
+  }
+  private tagValueSession(signal?: AbortSignal): PlcTagValueSession {
+    return {
+      readValues: async addresses => {
+        const results = await this.read(addresses, signal);
+        return { result: 0, values: results.map(item => item.value ?? null), errors: results.map(item => item.itemError) };
+      },
+      writeValues: async (addresses, values) => {
+        const results = await this.write(addresses.map((address, index) => ({ address, value: values[index] })), signal);
+        return { result: 0, errors: results.map(item => item.itemError) };
+      },
+    };
+  }
+  readTags(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<number> { return PlcTags.readTags(this.tagValueSession(signal), tags); }
+  writeTags(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<number> { return PlcTags.writeTags(this.tagValueSession(signal), tags); }
+  async readTagsAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusTagReadResult>> {
+    const list = AggregateTagOperations.materialize(tags);
+    if (!list.length) return new S7CommPlusBatchResult([]);
+    return this.executeReadOperationAsync('ReadTags', async () => {
+      const expanded = AggregateTagOperations.expandAggregateTags(list);
+      const { values, itemErrors } = await this.readTagValuesInBatches(this.protocolSession, expanded);
+      return AggregateTagOperations.completeRead(list, values, itemErrors);
+    }, signal);
+  }
+  async writeTagsAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>> {
+    const list = AggregateTagOperations.materialize(tags);
+    if (!list.length) return new S7CommPlusBatchResult([]);
+    return this.executeWriteOperationAsync('WriteTags', async () => {
+      for (const tag of list) tag.prepareAggregateWrite();
+      const expanded = AggregateTagOperations.expandAggregateTags(list);
+      const itemErrors = await this.writeTagValuesInBatches(this.protocolSession, expanded);
+      return AggregateTagOperations.completeWrite(list, itemErrors);
+    }, signal);
+  }
+  private async readTagValuesInBatches(session: IS7CommPlusSession, requestTags: readonly PlcTag[]): Promise<{ values: (ProtocolValue | null)[]; itemErrors: bigint[] }> {
+    const values: (ProtocolValue | null)[] = [], itemErrors: bigint[] = [];
+    for (let batchStart = 0; batchStart < requestTags.length; batchStart += this.tagsPerReadRequestMax) {
+      const batchCount = Math.min(this.tagsPerReadRequestMax, requestTags.length - batchStart);
+      const addresses: ItemAddress[] = [];
+      for (let index = 0; index < batchCount; index++) addresses.push(requestTags[batchStart + index].address);
+      const reply = await session.readValues(addresses); this.throwIfError('ReadTags', reply.result);
+      for (let index = 0; index < batchCount; index++) {
+        values.push(reply.values[index] ?? null); itemErrors.push(reply.errors[index] ?? 0xffffffffffffffffn);
+      }
+    }
+    return { values, itemErrors };
+  }
+  private async writeTagValuesInBatches(session: IS7CommPlusSession, requestTags: readonly PlcTag[]): Promise<bigint[]> {
+    const itemErrors: bigint[] = [];
+    for (let batchStart = 0; batchStart < requestTags.length; batchStart += this.tagsPerWriteRequestMax) {
+      const batchCount = Math.min(this.tagsPerWriteRequestMax, requestTags.length - batchStart);
+      const addresses: ItemAddress[] = [], values: ProtocolValue[] = [];
+      for (let index = 0; index < batchCount; index++) {
+        const tag = requestTags[batchStart + index]; addresses.push(tag.address); values.push(tag.getWriteValue());
+      }
+      const reply = await session.writeValues(addresses, values); this.throwIfError('WriteTags', reply.result);
+      for (let index = 0; index < batchCount; index++) itemErrors.push(reply.errors[index] ?? 0xffffffffffffffffn);
+    }
+    return itemErrors;
+  }
+  private async readCore(addresses: readonly ItemAddress[]): Promise<ReadResult[]> {
+    const { result, values, errors } = await this.protocolSession.readValues(addresses);
+    this.throwIfError('ReadValues', result);
+    return addresses.map((address, i) => {
+      const itemError = errors[i];
+      return { address, value: values[i] ?? undefined, itemError, isSuccess: itemError === 0n };
+    });
+  }
+  write(items: readonly WriteItem[], signal?: AbortSignal): Promise<WriteResult[]> {
+    if (!this.config.enableWrites) return Promise.reject(new S7CommPlusError('Writes are disabled', 'write', this.config.address));
+    // Snapshot and validate every value before sending any writes. Never retry a write.
+    const copy = items.map(item => {
+      const value = toProtocolValue(item.value);
+      value.serialize(new Writer()); // Validate the entire snapshot before the first request.
+      return { address: new ItemAddress(item.address.accessArea, item.address.accessSubArea, item.address.copyLocalIds(), item.address.symbolCrc), value };
+    });
+    return this.run('write', async () => {
+      signal?.throwIfAborted();
+      const { result, errors } = await this.protocolSession.writeValues(copy.map(item => item.address), copy.map(item => item.value));
+      this.throwIfError('WriteValues', result);
+      return copy.map(({ address }, index) => ({ address, itemError: errors[index], isSuccess: errors[index] === 0n }));
+    }, signal);
+  }
+  getVariable(objectId: number, attribute: number, signal?: AbortSignal): Promise<PValue> {
+    return this.executeReadOperationAsync('getVariable', () => this.getVariableCore(objectId, attribute), signal);
+  }
+  private async getVariableCore(objectId: number, attribute: number): Promise<PValue> {
+    integer(attribute, 65535, 'attribute');
+    const { result, value } = await this.protocolSession.getVarSubstreamed(objectId, attribute);
+    this.throwIfError('GetVarSubstreamed', result);
+    return value!;
+  }
+  explore(objectId: number, attributes: readonly number[] = [], recursive = false, signal?: AbortSignal): Promise<PObject[]> {
+    return this.executeReadOperationAsync('explore', async () => {
+      const { result, response } = await this.protocolSession.explore(objectId, [...attributes], recursive ? 1 : 0, 0);
+      this.throwIfError('Explore', result);
+      return response!.objects!;
+    }, signal);
+  }
+  legitimate(password: string, username = '', signal?: AbortSignal): Promise<void> {
+    return this.run('legitimate', () => this.legitimateCore(password, username), signal);
+  }
+  legitimateAsync(password: string, username: string | null = '', signal?: AbortSignal): Promise<void> {
+    if (password == null) throw new TypeError('Password is required.');
+    return this.executeSessionOperationAsync('Legitimate', () => this.legitimateCore(password, username ?? ''), signal);
+  }
+  private async legitimateCore(password: string, username: string): Promise<void> {
+    this.throwIfError('Legitimate', await this.protocolSession.legitimate(password, username));
+  }
+}

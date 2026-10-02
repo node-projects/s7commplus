@@ -1,0 +1,65 @@
+name: Native driver and C# parity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      csharp-ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    env:
+      S7COMMPLUS_CSHARP_ROOT: ${{ github.workspace }}/csharp-source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Validate recorded C# provenance
+        id: source
+        run: node scripts/csharp-provenance.mjs --github-output
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ inputs.csharp-ref || steps.source.outputs.commit }}
+          path: csharp-source
+      - name: Reconstruct the recorded source snapshot
+        if: inputs.csharp-ref == '' && steps.source.outputs.overlay == 'true'
+        run: git -C csharp-source apply ../upstream/csharp-working-tree.patch
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - run: npm ci
+      - name: Check the C# source baseline
+        run: node scripts/csharp-provenance.mjs --verify-root
+      - name: Generate vectors from the actual C# implementation
+        run: dotnet run --project parity/S7CommPlusDriver.NodeParity.csproj --configuration Release -- test/parity-vectors.json
+      - run: npm run check:sync
+      - run: npm run check:api
+      - run: npm run check:internal-api
+      - name: Compare native encoding coverage with .NET Framework
+        if: runner.os == 'Windows'
+        run: powershell.exe -NoProfile -NonInteractive -File scripts/check-framework-code-pages.ps1
+      - name: Compare tag encoding calls with the Framework driver
+        if: runner.os == 'Windows'
+        run: node scripts/check-framework-string-tags.mjs
+      - run: npm test
+      - run: npm run test:package
+      - run: npm run check:release

@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <CSharpDriverRoot Condition="'$(CSharpDriverRoot)' == '' and '$(S7COMMPLUS_CSHARP_ROOT)' != ''">$(S7COMMPLUS_CSHARP_ROOT)</CSharpDriverRoot>
+    <CSharpDriverRoot Condition="'$(CSharpDriverRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../dotnetprojects/S7CommPlusDriver'))</CSharpDriverRoot>
+  </PropertyGroup>
+</Project>

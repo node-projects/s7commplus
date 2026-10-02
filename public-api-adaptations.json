@@ -1,0 +1,59 @@
+{
+  "types": {
+    "S7CommPlusDriver.Alarming.S7CommPlusAlarmStateChange+SubtypeIds": {
+      "name": "S7CommPlusAlarmStateChangeSubtypeIds",
+      "reason": "TypeScript exposes nested CLR enum types as named module exports."
+    },
+    "S7CommPlusDriver.Net.Error": {
+      "name": "S7NetError",
+      "reason": "The public alias avoids shadowing JavaScript's built-in Error class."
+    },
+    "S7CommPlusDriver.S7Client+_OnDataReceived": {
+      "name": "S7ClientOnDataReceived",
+      "callable": true,
+      "reason": "A TypeScript function type represents the CLR delegate; Invoke/BeginInvoke/EndInvoke belong to CLR delegate infrastructure."
+    }
+  },
+  "members": {
+    "S7CommPlusDriver.S7Client.SSL_CTX_keylog_cb": {
+      "name": "sslCtxKeylogCallback",
+      "droppedParameters": ["ssl"],
+      "reason": "Node's TLS keylog event supplies the line without an unmanaged SSL pointer."
+    },
+    "S7CommPlusDriver.S7Client.getOMSExporterSecret": {
+      "name": "getOmsExporterSecret",
+      "reason": "The OMS acronym uses TypeScript camelCase."
+    },
+    "S7CommPlusDriver.S7CommPlusClientBlockContent.<Clone>$": {
+      "name": "clone",
+      "reason": "The C# record's compiler-generated clone is exposed as an ordinary TypeScript method."
+    },
+    "S7CommPlusDriver.S7CommPlusClientBlockContent.Deconstruct": {
+      "outReturn": "tuple",
+      "reason": "The record deconstruct method returns the fields as a TypeScript tuple in constructor order instead of nineteen CLR out arguments."
+    },
+    "S7CommPlusDriver.S7CommPlusSymbolCommentCatalog.TryGetComments": {
+      "outReturn": "nullable",
+      "reason": "The native method returns the comments dictionary directly, or null for no match."
+    },
+    "S7CommPlusDriver.S7CommPlusTextList.TryResolve": {
+      "outReturn": "nullable",
+      "reason": "The native method returns text directly, including an empty string for a successful empty match, or null for no match."
+    },
+    "S7CommPlusDriver.S7CommPlusTextListCatalog.TryResolve": {
+      "outReturn": "nullable",
+      "reason": "Both name and numeric-ID overloads return resolved text directly, or null for no match."
+    },
+    "S7CommPlusDriver.S7CommPlusTagAccessorCatalog.WriteTo": {
+      "extraReturn": "bytes",
+      "reason": "The native method writes to the supplied Writer as C# does and additionally returns its buffer, including a no-argument buffer convenience."
+    }
+  },
+  "excludedTypes": {
+    "OpenSsl.Native": "Unmanaged OpenSSL P/Invoke declarations are replaced by the authorized single node:tls backend.",
+    "OpenSsl.Native+SSL_CTX_keylog_cb_func": "An unmanaged callback delegate is replaced by Node's TLS keylog event.",
+    "OpenSsl.OpenSSLConnector": "Separate OpenSSL and BouncyCastle connector ports are explicitly not required; NodeTlsConnector implements the native backend.",
+    "OpenSsl.OpenSSLConnector+DataBuffer": "Buffer ownership internal to the excluded OpenSSL connector is implemented by Node buffers and streams.",
+    "OpenSsl.OpenSSLConnector+IConnectorCallback": "The Node backend uses IS7TlsConnectorCallback instead of an OpenSSL-specific nested callback."
+  }
+}

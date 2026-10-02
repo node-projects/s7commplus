@@ -1,0 +1,51 @@
+import { mockConnectedSession } from './helpers/connected-client.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { S7CommPlusTagAccessorCatalog as Catalog, S7CommPlusClient, ItemAddress, PlcTagDInt, VarInfo, Softdatatype, S7CommPlusArrayDimension, Reader } from '../dist/index.js';
+import { S7CommPlusProtocolSymbols } from '../dist/internal/protocol-symbols.js';
+test('accessor catalogs exchange exact C# bytes and materialize detached scalar and aggregate tags', () => {
+  const v = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).find(v => v.kind === 'accessorCatalog'); assert.ok(v);
+  const scalar = new PlcTagDInt('Original', Object.assign(new ItemAddress('8A0E0001.2'), { symbolCrc: 123 }), Softdatatype.S7COMMP_SOFTDATATYPE_DINT);
+  const array = S7CommPlusProtocolSymbols.createResolvedPlcTag(Object.assign(new VarInfo(), { name: 'DB.Array', accessSequence: '8A0E0001.F',
+    softdatatype: Softdatatype.S7COMMP_SOFTDATATYPE_DINT, arrayElementCount: 2, arrayDimensions: [new S7CommPlusArrayDimension(-1, 2)] }));
+  const catalog = new Catalog(v.hash, ['DB.Scalar', 'DB.Missing', 'DB.Array'], new Map([['DB.Scalar', scalar], ['DB.Array', array]]));
+  assert.equal(catalog.writeTo().toString('hex'), v.hex);
+  scalar.address.lid.push(99); array.aggregateElements[0].address.lid.push(99);
+  assert.equal(catalog.writeTo().toString('hex'), v.hex);
+  const reader = new Reader(Buffer.concat([Buffer.from(v.hex, 'hex'), Buffer.from([99])]));
+  const loaded = Catalog.readFrom(reader, v.hash); assert.equal(reader.u8(), 99);
+  assert.equal(loaded.requestedSymbolCount, v.requested); assert.equal(loaded.resolvedSymbolCount, v.resolved); assert.deepEqual(loaded.missingSymbols, v.missing);
+  assert.equal(loaded.coversSymbols(['DB.Missing']), true); assert.equal(loaded.coversSymbols(['db.scalar']), false);
+  const first = loaded.createTags(['DB.Scalar', 'DB.Array', 'DB.Missing', 'DB.Scalar']), second = loaded.createTags(['DB.Scalar', 'DB.Array']);
+  assert.equal(first.size, 2); assert.equal(first.get('DB.Scalar').name, 'DB.Scalar');
+  first.get('DB.Array').aggregateElements[0].address.lid.push(88);
+  assert.equal(second.get('DB.Array').aggregateElements[0].address.getAccessString(), '8A0E0001.F.0');
+  assert.equal(loaded.writeTo().toString('hex'), v.hex);
+  const bytes = Buffer.from(v.hex, 'hex');
+  for (let end = 0; end < bytes.length; end++) assert.throws(() => Catalog.readFrom(bytes.subarray(0, end), v.hash));
+  assert.throws(() => Catalog.readFrom(bytes, 'another hash'), /does not match/);
+  assert.throws(() => loaded.createTags(['uncovered']), /does not cover/);
+});
+test('client bulk catalogs resolve indexed arrays, preserve first metadata and track missing symbols', async () => {
+  const array = Object.assign(new VarInfo(), { name: 'DB.Array', accessSequence: '8A0E0001.F', softdatatype: Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL,
+    arrayElementCount: 10, arrayDimensions: [new S7CommPlusArrayDimension(-2, 2), new S7CommPlusArrayDimension(5, 5)] });
+  const duplicate = Object.assign(new VarInfo(), array, { accessSequence: '8A0E0009.F' });
+  const requested = ['DB.Array', 'DB.Array[-1,9]', 'DB.Array[-1,10]', 'Missing', 'DB.Array'];
+  const staticCatalog = S7CommPlusClient.createTagAccessorCatalog([array, duplicate], requested, 'hash');
+  assert.equal(staticCatalog.requestedSymbolCount, 4); assert.equal(staticCatalog.resolvedSymbolCount, 2);
+  assert.deepEqual(staticCatalog.missingSymbols, ['DB.Array[-1,10]', 'Missing']);
+  assert.equal(staticCatalog.createTags(requested).get('DB.Array[-1,9]').address.getAccessString(), '8A0E0001.F.C');
+  const client = new S7CommPlusClient({ address: 'unused' }); mockConnectedSession(client); let browses = 0;
+  client.protocolSession.browser.browse = async expand => { assert.equal(expand, false); browses++; return { result: 0, varInfoList: [array] }; };
+  const first = await client.getTagsBySymbolsAsync(requested), second = await client.getTagsBySymbolsAsync(requested);
+  assert.equal(browses, 1); assert.notEqual(first.get('DB.Array'), second.get('DB.Array'));
+  client.close(); mockConnectedSession(client); client.sessionInvalidated = false;
+  await client.getTagsBySymbolsAsync(requested); assert.equal(browses, 1);
+  const oneShot = await client.createTagAccessorCatalogAsync(requested, 'hash'); assert.equal(browses, 2);
+  assert.equal(oneShot.resolvedSymbolCount, 2); await client.getTagsBySymbolsAsync(requested); assert.equal(browses, 2);
+  await client.invalidateSymbolCatalogAsync(); await client.getTagsBySymbolsAsync(requested); assert.equal(browses, 3);
+  client.close(); assert.equal((await client.getTagsBySymbolsAsync([])).size, 0);
+  assert.equal((await client.createTagAccessorCatalogAsync([], 'hash')).requestedSymbolCount, 0);
+  assert.throws(() => client.createTagAccessorCatalogAsync([], ' '), /verified/);
+});
