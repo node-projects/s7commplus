@@ -27,11 +27,11 @@ internal static class TisTraceNotificationParity
                 notification.Values.Add(11, fields == "wrong" ? new ValueUSInt(1) : new ValueBool(fields == "trueMax"));
                 notification.Values.Add(10, fields == "wrong" ? new ValueUInt(255) : new ValueUSInt(fields == "trueMax" ? (byte)255 : (byte)0));
             }
-            var session = new TisTraceParity.Session { NotificationResult = 0, Notification = notification };
+            var session = new TisTraceParity.Session { NotificationResult = 0, Notification = notification, CheckResult = 0 };
             var replies = new List<object>();
             session.OnRequest = request => {
                 var result = 0; MemoryStream response = null;
-                if (request is SetVariableRequest) result = creditResult;
+                if (request is SetVariableRequest) { result = creditResult; response = TisCreateParity.Response(Functioncode.SetVariable, 0, null); session.Reply = response; }
                 else {
                     if (fields == "mutated") {
                         notification.Add1Timestamp = new DateTime(621355968001234667, DateTimeKind.Utc);

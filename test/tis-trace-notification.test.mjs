@@ -35,7 +35,7 @@ test('live trace notifications match C# typed fields, large-buffer fallback, cre
       if (reply.hex !== null) session.receivedPdu = new Reader(Buffer.from(reply.hex, 'hex'));
       return reply.result;
     };
-    const session = { sessionId: 1, sendFunction: send, sendFunctionAndWait: send,
+    const session = { sessionId: 1, sendFunction: send, sendFunctionAndWait: send, checkResponse: () => 0,
       async waitForNotification(id, timeout) { calls.push(`wait:${id}:${timeout}`); return { result: 0, notification }; }
     };
     const service = new S7CommPlusTisTraceSubscriptionService(session);

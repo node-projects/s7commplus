@@ -38,7 +38,7 @@ internal static class SubscriptionClientBehaviorParity
     }
     private static async Task<object> CreationGuard(string operation, bool disposed, bool invalidOptions) {
         var session = new FakeS7CommPlusSession();
-        var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc" }, () => session);
+        var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc" }, () => session);
         if (disposed) await client.DisposeAsync();
         var options = new S7CommPlusSubscriptionOptions { NotificationTimeout = invalidOptions ? TimeSpan.Zero : TimeSpan.FromSeconds(5) };
         Exception fault = null;
@@ -62,11 +62,11 @@ internal static class SubscriptionClientBehaviorParity
     }
     private static async Task<object> Loop(string flavor, string mode, string handler, bool deleteError) {
         var logger = new Logger(); var session = new FakeS7CommPlusSession { LastErrorDetail = "loop detail" };
-        var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = 12345, RequestTimeout = TimeSpan.FromMilliseconds(200), DisconnectTimeout = TimeSpan.FromMilliseconds(1000), Logger = logger }, () => session);
+        var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = 12345, RequestTimeout = TimeSpan.FromMilliseconds(200), DisconnectTimeout = TimeSpan.FromMilliseconds(1000), Logger = logger }, () => session);
         await client.ConnectAsync(); logger.Entries.Clear();
         S7CommPlusSubscription subscription = flavor switch {
             "alarm" => new S7CommPlusAlarmSubscription(null, 0, null), "watch" => new S7CommPlusTisWatchSubscription(null),
-            "trace" => new S7CommPlusTisTraceSubscription(), _ => new S7CommPlusTagSubscription(new Dictionary<uint, PlcTag>()) };
+            "trace" => new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42)), _ => new S7CommPlusTagSubscription(new Dictionary<uint, PlcTag>()) };
         var options = new S7CommPlusSubscriptionOptions { NotificationTimeout = TimeSpan.FromTicks(123456), CreditLimitStep = 17 };
         var events = new List<string>(); var calls = new List<string>();
         var injection = new InvalidOperationException("Listener failure.");
@@ -103,9 +103,9 @@ internal static class SubscriptionClientBehaviorParity
         await client.DisposeAsync(); return result;
     }
     private static async Task<object> LoopGuard(string flavor, string missing) {
-        var session = new FakeS7CommPlusSession(); var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc" }, () => session);
+        var session = new FakeS7CommPlusSession(); var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc" }, () => session);
         await client.ConnectAsync();
-        S7CommPlusSubscription subscription = missing == "subscription" ? null : new S7CommPlusTisTraceSubscription();
+        S7CommPlusSubscription subscription = missing == "subscription" ? null : new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42));
         var options = missing == "options" ? null : new S7CommPlusSubscriptionOptions { DeleteOnStop = false };
         Exception fault = null;
         try {

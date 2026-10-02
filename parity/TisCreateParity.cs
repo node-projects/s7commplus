@@ -25,9 +25,9 @@ internal static class TisCreateParity
                             : mode == "extraIds" ? new uint[] { 200, 201, 202 } : new uint[] { mode == "subZero" ? 0u : 200u, mode == "subZeroRef" ? 0u : 201u };
                         response = Response(Functioncode.CreateObject, code, ids); session.Reply = response;
                     }
-                } else if (request is SetMultiVariablesRequest) {
+                } else if (request is SetMultiVariablesRequest || request is SetVariableRequest) {
                     if (mode == "enableIo") result = 77;
-                    else { response = Response(Functioncode.SetMultiVariables, mode == "enableResponseError" ? 1UL : 0UL, null); session.Reply = response; }
+                    else { response = Response((ushort)(request is SetVariableRequest ? Functioncode.SetVariable : Functioncode.SetMultiVariables), mode == "enableResponseError" ? 1UL : 0UL, null); session.Reply = response; }
                 } else result = 88;
                 replies.Add(new { result, hex = response == null ? null : Convert.ToHexString(response.ToArray()).ToLowerInvariant() });
                 return result;
@@ -39,10 +39,10 @@ internal static class TisCreateParity
                 RequestBlob = new byte[] { 1, 2 }, TriggerBlob = new byte[] { 3 }, InterpretationBlob = new byte[] { 4, 5 },
                 ClientData = new byte[] { 6 }, LargeBufferSizeUsed = 4096, UseContinuingJob = flavor == "continuing", JobName = "Job測試"
             };
-            var arguments = new object[] { mode == "null" ? null : requestModel, 0u };
+            var arguments = flavor == "watch" ? new object[] { mode == "null" ? null : requestModel, 0u } : new object[] { mode == "null" ? null : requestModel, 0u, 0u };
             var resultCode = (int)service.GetType().GetMethod("Create").Invoke(service, arguments);
             var subscriptions = (IDictionary)service.GetType().GetField("_subscriptions", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(service);
-            yield return new { kind = "tisServiceCreate", flavor, mode, result = resultCode, id = (uint)arguments[1],
+            yield return new { kind = "tisServiceCreate", flavor, mode, result = resultCode, id = (uint)arguments[^1],
                 stage = (string)requestModel.GetType().GetProperty("LastLifecycleStage").GetValue(requestModel),
                 diagnostic = (string)service.GetType().GetProperty("LastDiagnostic").GetValue(service),
                 remaining = subscriptions.Count, disconnections = session.Disconnections, calls = session.Calls, replies, checkResult = session.CheckResult };

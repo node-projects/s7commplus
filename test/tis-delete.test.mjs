@@ -13,6 +13,7 @@ test('TIS watch and trace deletion match C# request order, first error, state re
       async sendFunction(request) {
         const writer = new Writer(); request.serialize(writer); calls.push('send:' + writer.build().toString('hex')); return 17;
       },
+      async sendFunctionAndWait(request) { return this.sendFunction(request); },
       async deleteObject(id) { calls.push('delete:' + id); return id === 200 ? vector.subscriptionError : vector.jobError; }
     };
     const service = vector.service === 'watch' ? new S7CommPlusTisWatchSubscriptionService(session) : new S7CommPlusTisTraceSubscriptionService(session);

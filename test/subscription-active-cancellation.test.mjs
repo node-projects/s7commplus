@@ -13,12 +13,12 @@ test('active subscription cancellation matches C# wrapped errors, live transport
   const markFaulted = S7CommPlusSubscription.prototype.markFaulted;
   try {
     for (const vector of cases) for (const customReason of [false, true]) {
-      const client = new S7CommPlusClient({ address: 'plc', port: 12345, requestTimeout: 1200 }); mockConnectedSession(client);
+      const client = new S7CommPlusClient({ enableWrites: true, address: 'plc', port: 12345, requestTimeout: 1200 }); mockConnectedSession(client);
       let enter, release, calls = 0, requestTimeout = 0, closes = 0, markedFault;
       const entered = new Promise(resolve => { enter = resolve; }); const held = new Promise(resolve => { release = resolve; });
       const closeTransport = client.protocolSession.closeTransport.bind(client.protocolSession);
       client.protocolSession.closeTransport = (...args) => { closes++; return closeTransport(...args); };
-      const hold = async () => { calls++; requestTimeout = client.protocolSession.readTimeout; enter(); await held; return { result: 0, subscriptionObjectId: 42 }; };
+      const hold = async () => { calls++; requestTimeout = client.protocolSession.readTimeout; enter(); await held; return { result: 0, jobObjectId: 41, subscriptionObjectId: 42 }; };
       client.protocolSession.createTagSubscription = client.protocolSession.createTisWatchSubscription
         = client.protocolSession.createTisTraceSubscription = client.protocolSession.createAlarmSubscription = hold;
       client.protocolSession.getCpuCultureInfo = async () => { await hold(); return { result: 0, cultureInfo: { languageIds: [1033] } }; };
@@ -46,8 +46,8 @@ test('active subscription cancellation matches C# wrapped errors, live transport
           cancellationCause: fault?.cause === controller.signal.reason, events, state: S7CommPlusConnectionState[client.state],
           connected: client.isConnected, sessionConnected: client.protocolSession.isConnected, closes },
         Object.fromEntries(Object.entries(vector).filter(([key]) => !['kind', 'flavor', 'scoped'].includes(key))), JSON.stringify(vector));
-        assert.equal(markedFault, vector.flavor === 'culture' ? undefined : fault);
-        assert.deepEqual(order, ['clientError', 'clientState', ...(vector.flavor === 'culture' ? [] : ['subscriptionFault'])]);
+        assert.equal(markedFault, ['culture', 'trace'].includes(vector.flavor) ? undefined : fault);
+        assert.deepEqual(order, ['clientError', 'clientState', ...(['culture', 'trace'].includes(vector.flavor) ? [] : ['subscriptionFault'])]);
         assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
       } finally { release(); await client.queue; client.close(); }
     }
@@ -55,7 +55,7 @@ test('active subscription cancellation matches C# wrapped errors, live transport
 });
 
 test('timeout wrapper releases abort listeners after success, failures, timeout and pre-cancellation', async () => {
-  const client = new S7CommPlusClient({ address: 'plc' });
+  const client = new S7CommPlusClient({ enableWrites: true, address: 'plc' });
   const typed = new S7CommPlusConnectionException('Read', 'plc', S7Consts.errCliAccessDenied, false, 'denied');
   for (const outcome of ['success', 'typed', 'unexpected', 'timeout', 'preCanceled']) {
     const controller = new AbortController();

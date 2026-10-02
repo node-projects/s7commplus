@@ -107,6 +107,10 @@ for (const scenario of ['legacy', 'onDemand', 'auto', 'roleRetry', 'keyRetry', '
     assert.ok(generatedSessionKeys.every(key => key.every(byte => byte === 0)));
     assert.equal(client.protocolSession.legacyAuthentication, undefined); assert.equal(client.protocolSession.isoTransport, undefined); return;
   }
+  if (scenario === 'roleRetry') {
+    await assert.rejects(client.connect(), error => error.errorCode === S7Consts.errS7CommPlusLegacyAuthentication);
+    assert.equal(authAttempts, 1); assert.equal(client.isConnected, false); return;
+  }
   if (scenario === 'onDemand') assert.equal((await client.read([new ItemAddress(0x8a0e0001, 1, [])]))[0].value.getValue(), 1234);
   if (scenario === 'abortRetry') {
     await assert.rejects(client.connect(controller.signal), error => error.name === 'S7CommPlusConnectionException'

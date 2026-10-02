@@ -16,7 +16,7 @@ internal static class SubscriptionCreationFailureParity
             session.CreateTagSubscriptionHandler = (_, _, _) => Result();
             session.CreateTisWatchSubscriptionHandler = request => { request.LastLifecycleStage = stage; return Result(); };
             session.CreateTisTraceSubscriptionHandler = request => { request.LastLifecycleStage = stage; return Result(); };
-            var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = 12345 }, () => session);
+            var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = 12345 }, () => session);
             client.ConnectAsync().GetAwaiter().GetResult();
             var events = new List<string>();
             client.CommunicationError += (_, _) => events.Add("error");

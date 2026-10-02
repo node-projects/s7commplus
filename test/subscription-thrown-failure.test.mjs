@@ -1,3 +1,4 @@
+import { S7CommPlusTraceReference } from '../dist/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,8 +11,8 @@ test('subscription thrown wait and publication errors match C# wrapping, identit
   const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'subscriptionThrownFailure');
   assert.equal(cases.length, 32);
   for (const vector of cases) {
-    const client = new S7CommPlusClient({ address: 'plc', port: vector.port }); mockConnectedSession(client);
-    const subscription = vector.flavor === 'trace' ? new S7CommPlusTisTraceSubscription() : new S7CommPlusTagSubscription(new Map());
+    const client = new S7CommPlusClient({ enableWrites: true, address: 'plc', port: vector.port }); mockConnectedSession(client);
+    const subscription = vector.flavor === 'trace' ? new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42)) : new S7CommPlusTagSubscription(new Map());
     const options = Object.assign(new S7CommPlusSubscriptionOptions(), { deleteOnStop: false });
     const original = vector.isTyped ? new S7CommPlusConnectionException('RetainedOperation', 'retained', S7Consts.errCliAccessDenied, false, 'typed failure') : new Error('notification failure');
     let waits = 0, publishes = 0;

@@ -1,3 +1,4 @@
+import { S7CommPlusTraceReference } from '../dist/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,10 +10,10 @@ test('subscription consecutive timeout counters and success resets match actual 
   const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'subscriptionTimeoutSequence');
   assert.equal(cases.length, 40);
   for (const vector of cases) {
-    const client = new S7CommPlusClient({ address: 'plc', port: 12345 }); mockConnectedSession(client);
+    const client = new S7CommPlusClient({ enableWrites: true, address: 'plc', port: 12345 }); mockConnectedSession(client);
     client.protocolSession.lastErrorDetail = 'sequence detail';
     Object.defineProperty(client.protocolSession, 'lastTisWatchDiagnostic', { get: () => 'watch diagnostic' });
-    const subscription = vector.flavor === 'trace' ? new S7CommPlusTisTraceSubscription() : new S7CommPlusTagSubscription(new Map());
+    const subscription = vector.flavor === 'trace' ? new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42)) : new S7CommPlusTagSubscription(new Map());
     const options = Object.assign(new S7CommPlusSubscriptionOptions(), { deleteOnStop: false, maxConsecutiveTimeoutsBeforeFault: vector.threshold });
     let waits = 0, publishes = 0;
     const wait = async () => {

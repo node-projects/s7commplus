@@ -15,11 +15,11 @@ test('legacy protected frame reassembly matches the C# receive dispatcher at eve
     }
   }
 });
-test('outgoing protected frames match C# digest bytes and enforce the single-frame boundary', () => {
+test('outgoing protected frames match C# digest bytes and accept smaller negotiated fragment sizes', () => {
   const v = vectors.find(v => v.parts === 1 && v.mutation === 0);
   const key = Buffer.from(v.key, 'hex'), payload = Buffer.from(v.received.slice(2), 'hex');
   assert.deepEqual(frames(payload, 3, 39, key).map(p => p.toString('hex')), v.packets);
-  assert.throws(() => frames(payload, 3, 38, key), /single-frame/);
+  assert.deepEqual(frames(payload, 3, 38, key).map(p => p.toString('hex')), v.packets);
   assert.deepEqual(frames(payload, 2, 3, key), frames(payload, 2, 3));
 });
 test('legacy key replacement copies caller bytes and can disable protection', () => {

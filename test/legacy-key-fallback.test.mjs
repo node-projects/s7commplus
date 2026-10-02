@@ -36,7 +36,7 @@ test('cached legacy key rediscovery follows C# whitespace and numeric authentica
   }
 });
 
-test('legacy role fallback retains original options and caches discovered keys using C# whitespace', async () => {
+test('configured legacy role retains original options and caches discovered keys using C# whitespace', async () => {
   for (const [keyId, automatic] of [[null, true], ['', true], ['\u0085', true], ['\uFEFF', false], ['0123456789abcdef', false]]) {
     for (const typed of [false, true]) {
       const session = new S7CommPlusProtocolSession();
@@ -44,12 +44,11 @@ test('legacy role fallback retains original options and caches discovered keys u
       const roles = [];
       session.connectLegacyChallengeWithPublicKeyFallback = async (_transport, candidate, role) => {
         assert.equal(candidate, options); roles.push(role);
-        if (roles.length === 1) return S7Consts.errS7CommPlusLegacyAuthentication;
         session.legacyChallenge.legacyAttemptedPublicKeyFingerprint = '03:discovered';
         return 0;
       };
       await session.connectLegacyChallenge(transport, options);
-      assert.equal(roles.length, 2); assert.notEqual(roles[0], roles[1]);
+      assert.equal(roles.length, 1); assert.equal(roles[0], options.legacySessionRole);
       assert.equal(options.legacyPublicKeyFingerprintOverride, automatic ? '03:discovered' : null);
     }
   }

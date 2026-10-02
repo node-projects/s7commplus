@@ -13,13 +13,13 @@ internal static class SubscriptionThrownFailureParity
         foreach (var port in new[] { 102, 12345 })
         {
             var session = new FakeS7CommPlusSession();
-            var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = port }, () => session);
+            var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = port }, () => session);
             client.ConnectAsync().GetAwaiter().GetResult();
             var typed = new S7CommPlusConnectionException("RetainedOperation", "retained", S7Consts.errCliAccessDenied, false, "typed failure");
             Exception original = isTyped ? typed : new InvalidOperationException("notification failure");
             var operation = flavor switch { "tag" => "WaitForTagSubscriptionNotifications", "alarm" => "WaitForAlarmNotifications",
                 "watch" => "WaitForTisWatchNotifications", _ => "WaitForTisTraceNotifications" };
-            S7CommPlusSubscription subscription = flavor == "trace" ? new S7CommPlusTisTraceSubscription()
+            S7CommPlusSubscription subscription = flavor == "trace" ? new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42))
                 : new S7CommPlusTagSubscription(new Dictionary<uint, PlcTag>());
             var events = new List<string>();
             client.CommunicationError += (_, _) => events.Add("clientError");

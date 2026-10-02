@@ -19,9 +19,9 @@ internal static class SubscriptionTimeoutSequenceParity
         foreach (var withNotifications in new[] { false, true })
         {
             var session = new FakeS7CommPlusSession { LastErrorDetail = "sequence detail", LastTisWatchDiagnostic = "watch diagnostic" };
-            var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = 12345 }, () => session);
+            var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = 12345 }, () => session);
             client.ConnectAsync().GetAwaiter().GetResult();
-            S7CommPlusSubscription subscription = flavor == "trace" ? new S7CommPlusTisTraceSubscription()
+            S7CommPlusSubscription subscription = flavor == "trace" ? new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42))
                 : new S7CommPlusTagSubscription(new Dictionary<uint, PlcTag>());
             var options = new S7CommPlusSubscriptionOptions { DeleteOnStop = false, MaxConsecutiveTimeoutsBeforeFault = sequence.Threshold };
             var operation = flavor switch { "tag" => "WaitForTagSubscriptionNotifications", "alarm" => "WaitForAlarmNotifications",

@@ -12,7 +12,7 @@ test('public tag/watch/trace creation failures match C# messages, stage whitespa
   const originalMarkFaulted = S7CommPlusSubscription.prototype.markFaulted;
   try {
     for (const vector of cases) {
-      const client = new S7CommPlusClient({ address: 'plc', port: 12345 }); mockConnectedSession(client);
+      const client = new S7CommPlusClient({ enableWrites: true, address: 'plc', port: 12345 }); mockConnectedSession(client);
       client.protocolSession.lastErrorDetail = 'creation detail';
       const typed = new S7CommPlusConnectionException('RetainedCreation', 'retained', S7Consts.errCliAccessDenied, false, 'typed creation failure');
       const result = () => {
@@ -44,7 +44,7 @@ test('public tag/watch/trace creation failures match C# messages, stage whitespa
         callerStage: vector.flavor === 'tag' ? '' : request.lastLifecycleStage },
       Object.fromEntries(Object.entries(vector).filter(([key]) => !['kind', 'flavor', 'stage', 'code'].includes(key))), JSON.stringify(vector));
       // The C# catch reports the client error/state before faulting the newly constructed subscription.
-      assert.equal(markedFault, fault); assert.deepEqual(order, ['clientError', ...(events.length > 1 ? ['clientState'] : []), 'subscriptionFault']);
+      assert.equal(markedFault, vector.flavor === 'trace' ? undefined : fault); assert.deepEqual(order, ['clientError', ...(events.length > 1 ? ['clientState'] : []), ...(vector.flavor === 'trace' ? [] : ['subscriptionFault'])]);
       client.close();
     }
   } finally { S7CommPlusSubscription.prototype.markFaulted = originalMarkFaulted; }

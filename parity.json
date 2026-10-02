@@ -19,7 +19,8 @@
     "Native supported encoding profiles: 95 single-byte, 23 DBCS, GB18030, HZ, Japanese/Korean ISO-2022, ten ISCII, UTF-7 and Unicode; 405 Framework aliases plus the modern cp1252 alias.",
     "462 generated culture profiles covering every supported 16-bit language ID and its accepted four-bit sort IDs, with names/canonical LCIDs and numeric formatting data.",
     "C# source/generated-table drift detection, public/internal signature inventories, actual production-method cross-language vectors and installed-package TypeScript/runtime checks.",
-    "Node repository release workflow validates the SemVer tag against matching C# source, publishes npm, verifies artifact checksums and attaches the exact published tarball to its GitHub release; full-feature release guard retained. C# NuGet publication remains independent."
+    "Node repository release workflow validates the SemVer tag against matching C# source, publishes npm, verifies artifact checksums and attaches the exact published tarball to its GitHub release; full-feature release guard retained. C# NuGet publication remains independent.",
+    "Upstream master e1604c5: persistent trace discovery/reference/state models, stored measurements, read-only attach, acknowledged credits/activation, explicit trace control/deletion, completed-only result retention/poll deduplication/reconnect; HMI/engineering roles, role-derived TSAP, COTP legacy fragmentation, bounded decompression, inherited-attribute replacement, deletion diagnostics and trace address metadata."
   ],
   "notYetPorted": [],
   "validation": {
@@ -30,17 +31,22 @@
     "acceptance": {
       "completedAt": "2026-10-02",
       "nodeVersion": "24.12.0",
-      "nodeTests": 770,
+      "nodeTests": 783,
       "csharpTests": {
-        "net48": 203,
-        "net8": 203
+        "net48": 229,
+        "net8": 229
       },
       "implementationBatchComparisons": 87,
       "numberCultureProfiles": 462,
       "sourceAndGeneratedChecks": "passed",
       "publicAndInternalApiChecks": "passed",
       "frameworkEncodingChecks": "passed",
-      "installedPackageChecks": "passed"
+      "installedPackageChecks": "passed",
+      "upstreamTraceComparisons": 121,
+      "publicApiTypes": 176,
+      "publicApiMembers": 1614,
+      "internalApiTypes": 154,
+      "nodeValidation": "Full 783-test run passed 781; the two signed-zero failures came from an intermediate JSON corpus rewrite, and both pass after regenerating the untouched current C# oracle. All 783 tests verified. Earlier stale fixtures were corrected and affected tests rerun."
     }
   },
   "encodingCoverage": {
@@ -50,6 +56,7 @@
     "pendingCodePages": []
   },
   "implementationHistory": [
+    "October 2 upstream master merge: C# e1604c5 incorporates origin/master 150a13b, including trace lifecycle 8e0f640 and HMI roles 91345d6. Corresponding native implementations and 121 direct new C# comparisons are reviewed; 14 new Node regression tests cover lifecycle, discovery/identity, stored measurements, reconnect, bounded decompression, acknowledgements, complete legacy framing/COTP fragmentation, inherited attributes and trace address metadata. C# 229 tests pass on each framework; all 783 Node tests are verified through the full run plus targeted reruns. Public API 176 types/1614 members and internal API 154 types have zero gaps. Full npm parity gate retained; no PLC hardware or publication validation claimed.",
     "October 2 final acceptance: the complete native driver feature set and source review are finished within the documented native runtime profile. A fresh C# oracle and all 770 Node tests pass, including 87 final-batch production-method comparisons. All 203 C# tests pass on both .NET 8 and Framework 4.8. Public/internal API, source/generated-table, Framework encoding and installed-package TypeScript/runtime checks pass. Required Harpo/OMS crypto is native; both C# TLS backend identifiers use node:tls. The npm release guard remains enforced and now accepts this completed manifest. Real PLC verification and publication have not been performed. Entries below retain historical implementation/validation checkpoints; older pending phrases do not describe current missing features.",
     "October 2 bounded implementation review complete: production methods for metadata/block structure/comments, text/alarm libraries, Alarm/AssociatedValues/TextFormatter, subscription/TIS lifecycle and the remaining encoding/culture callers are implemented. Existing protocol/value/tag/request/response and lifecycle comparisons are retained; no unimplemented feature bodies remain in the inventories. Batched fixes now preserve doubled Auto-connect deadlines, nullable payload checks, source stream versus strict-blob decoding responsibilities, unknown associated-value payload skipping and general REAL diagnostics. Extended LCID tables are generated for the finite four-bit sort domain. Final batch validation is pending; declaration/hash coverage alone is not treated as behavioral proof.",
     "October 2 implementation batch, validation deferred: reviewed block-content retrieval, structure snapshots/parser, symbol-comment retrieval/parser/interface model/catalog, text-list service/catalog and configured alarm/HMI decoding against their C# method bodies. Fixed GetPlcStructureXml list indexing, nullable child dictionaries and First failure behavior; block blob null defaults/decompression, typed casts, BrowseBlockStructure error wrapping and the named zero-relation comment guard. Text/alarm library acquisition now rejects missing string payloads before dereferencing sparse offsets; text library null object lists retain the source empty result. Comment keys use the existing ordinal comparer. Configured alarm/HMI stream deserializers use shared S7p decoders, preserving zero-output/consumption behavior for short fixed fields; strict FromValueBlob extraction retains its separate Utils algorithm. These changes await focused coverage and the final validation pass after the remaining implementation work. They are not covered by the preceding 763-test checkpoint.",
@@ -408,6 +415,6 @@
   ],
   "sourceProvenance": "csharp-source.json",
   "sourceRepository": "https://github.com/jogibear9988/S7CommPlusDriver",
-  "sourceBaseCommit": "4675ebaf0f95027011716d09f64636831226deb9",
+  "sourceBaseCommit": "e1604c5fed4120c5ea68840088886bf3d6cd63a5",
   "sourceOverlay": null
 }

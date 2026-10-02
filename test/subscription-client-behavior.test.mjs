@@ -1,3 +1,4 @@
+import { S7CommPlusTraceReference } from '../dist/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ const fault = error => error == null ? null : { type: error.name, message: error
 const rawError = message => Object.assign(new Error(message), { name: 'InvalidOperationException' });
 
 function connected(port = 12345) {
-  const options = new S7CommPlusClientOptions(); Object.assign(options, { address: 'plc', port, requestTimeout: 200, disconnectTimeout: 1000 });
+  const options = new S7CommPlusClientOptions(); Object.assign(options, { writeEnabled: true, autoReconnect: false, address: 'plc', port, requestTimeout: 200, disconnectTimeout: 1000 });
   const logs = []; options.logger = { log(level, message, error) { logs.push({ level, message, error: error?.message ?? null }); } };
   const client = new S7CommPlusClient(options); mockConnectedSession(client);
   client.protocolSession.createTransport({ address: 'unused', port: 102, localTsap: 0x600,
@@ -27,7 +28,7 @@ function connected(port = 12345) {
 
 test('Subscription creation guards match C# before options, disposal or connection checks', async () => {
   for (const v of cases('subscriptionClientCreationGuard', 40)) {
-    const client = new S7CommPlusClient({ address: 'plc' }); if (v.disposed) await client.disposeAsync();
+    const client = new S7CommPlusClient({ enableWrites: true, address: 'plc' }); if (v.disposed) await client.disposeAsync();
     const options = Object.assign(new S7CommPlusSubscriptionOptions(), { notificationTimeout: v.invalidOptions ? 0 : 5000 });
     let error = null, connectCalls = 0, createCalls = 0;
     client.connectCore = async () => { connectCalls++; throw new Error('Unexpected connect'); };
@@ -56,7 +57,7 @@ test('All four subscription client wrappers match C# wait arguments, listener fa
   for (const v of cases('subscriptionClientLoop', 240)) {
     const { client, logs } = connected(), calls = [], events = [];
     const subscription = v.flavor === 'tag' ? new S7CommPlusTagSubscription(new Map()) : v.flavor === 'alarm' ? new S7CommPlusAlarmSubscription(null, 0)
-      : v.flavor === 'watch' ? new S7CommPlusTisWatchSubscription(null) : new S7CommPlusTisTraceSubscription();
+      : v.flavor === 'watch' ? new S7CommPlusTisWatchSubscription(null) : new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42));
     const options = Object.assign(new S7CommPlusSubscriptionOptions(), { notificationTimeout: 12.3456, creditLimitStep: 17 });
     const injection = rawError('Listener failure.');
     const original = v.mode === 'typed' ? new S7CommPlusConnectionException('Original', 'retained', S7Consts.errCliAccessDenied, false, 'Typed wait failure.') : rawError('Raw wait failure.');
@@ -94,7 +95,7 @@ test('All four subscription client wrappers match C# wait arguments, listener fa
 test('Private subscription loop nulls fail at the same C# consuming operation', async () => {
   for (const v of cases('subscriptionClientLoopGuard', 10)) {
     const { client } = connected(102); client.protocolSession.lastErrorDetail = '';
-    const subscription = v.missing === 'subscription' ? null : new S7CommPlusTisTraceSubscription();
+    const subscription = v.missing === 'subscription' ? null : new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference("tis-object:0000002A", "Trace", 42));
     const options = v.missing === 'options' ? null : Object.assign(new S7CommPlusSubscriptionOptions(), { deleteOnStop: v.flavor === 'delete' });
     const wait = v.missing === 'wait' ? null : async () => { throw rawError('wait failure'); };
     let error = null;

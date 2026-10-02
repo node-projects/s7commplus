@@ -1,5 +1,6 @@
 // Port of S7CommPlusClientOptions.cs and S7CommPlusDefaults.cs. LGPL-3.0-or-later.
-import { S7CommPlusSecurityMode, S7CommPlusTlsBackend } from './security.js';
+import { S7CommPlusSecurityMode, S7CommPlusTlsBackend, S7CommPlusSessionRole } from './security.js';
+import { LegacyServerSessionRole } from './internal/protocol-constants.js';
 import { encodeText } from './internal/text-encoding.js';
 
 /** TimeSpan defaults are expressed in milliseconds. */
@@ -21,7 +22,12 @@ export class S7CommPlusClientOptions {
   address = '';
   port: number = S7CommPlusDefaults.isoTcpPort;
   localTsap: number = S7CommPlusDefaults.localTsap;
-  remoteTsap: string | null = S7CommPlusDefaults.remoteTsapHmi;
+  sessionRole = S7CommPlusSessionRole.Hmi;
+  private remoteTsapOverride: string | null = null;
+  get remoteTsap(): string { return this.remoteTsapOverride ?? S7CommPlusClientOptions.getDefaultRemoteTsap(this.sessionRole); }
+  set remoteTsap(value: string | null) { this.remoteTsapOverride = value; }
+  static getDefaultRemoteTsap(role: S7CommPlusSessionRole): string { return role === S7CommPlusSessionRole.EngineeringSystem ? S7CommPlusDefaults.remoteTsapEs : S7CommPlusDefaults.remoteTsapHmi; }
+  get legacySessionRole(): LegacyServerSessionRole { return this.sessionRole === S7CommPlusSessionRole.Hmi ? LegacyServerSessionRole.Hmi : LegacyServerSessionRole.EngineeringSystem; }
   password = '';
   username = '';
   connectTimeout: number = S7CommPlusDefaults.connectTimeout;
@@ -60,6 +66,7 @@ export class S7CommPlusClientOptions {
     if (!Number.isInteger(this.port) || this.port <= 0 || this.port > 65535) throw new RangeError('Port must be between 1 and 65535.');
     if (!Number.isInteger(this.localTsap) || this.localTsap < 0 || this.localTsap > 65535) throw new RangeError('Local TSAP must fit UInt16.');
     if (isWhiteSpace(this.remoteTsap)) throw new TypeError('Remote TSAP is required.');
+    if (![0, 1].includes(this.sessionRole)) throw new RangeError('Session role is not supported.');
     for (const character of this.remoteTsap!) if (character.charCodeAt(0) > 0x7f) throw new TypeError('Remote TSAP must contain only ASCII characters.');
     if (this.remoteTsapBytes.length > 255) throw new RangeError('Remote TSAP must be 255 bytes or shorter.');
     if (![0, 1, 2].includes(this.securityMode)) throw new RangeError('Security mode is not supported.');

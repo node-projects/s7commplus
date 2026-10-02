@@ -82,3 +82,5 @@ export { S7Consts, errorText } from './net/errors.js';
 export { Error as S7NetError } from './net/error.js';
 export * from './internal/protocol-constants.js';
 export { RuntimeCompatibility } from './compatibility/runtime-compatibility.js';
+
+export * from './trace-models.js';

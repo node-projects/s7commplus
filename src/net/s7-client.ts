@@ -74,16 +74,20 @@ export class S7Client implements IS7TlsConnectorCallback {
     return this.lastErrorCode;
   }
   private async sendIsoPacket(buffer: Buffer): Promise<number> {
-    const size = buffer.length;
     this.lastErrorCode = 0;
-    // Awaited reads retain this.pdu; preserve partial incoming bytes during sends.
-    const pdu = this.receiveTask ? Buffer.alloc(this.pdu.length) : this.pdu;
-    this.tpktIso.copy(pdu);
-    this.setWordAt(pdu, 2, (size + this.tpktIso.length) & 0xffff);
-    // Buffer.copy truncates silently; Array.Copy throws instead.
-    if (size > this.pdu.length - this.tpktIso.length) return S7Consts.errIsoInvalidPDU;
-    buffer.copy(pdu, this.tpktIso.length);
-    await this.sendPacket(Buffer.from(pdu.subarray(0, this.tpktIso.length + size)), this.tpktIso.length + size);
+    if (buffer == null) return this.lastErrorCode = S7Consts.errIsoInvalidPDU;
+    const maximumPayload = (this.pduSizeNegotiated > 0 ? this.pduSizeNegotiated : 1024) - this.tpktIso.length;
+    if (maximumPayload <= 0) return this.lastErrorCode = S7Consts.errIsoInvalidPDU;
+    let offset = 0;
+    do {
+      const size = Math.min(buffer.length - offset, maximumPayload), packet = Buffer.alloc(this.tpktIso.length + size);
+      this.tpktIso.copy(packet); this.setWordAt(packet, 2, packet.length);
+      packet[6] = offset + size >= buffer.length ? 0x80 : 0;
+      buffer.copy(packet, this.tpktIso.length, offset, offset + size);
+      await this.sendPacket(packet, packet.length);
+      if (this.lastErrorCode !== 0) break;
+      offset += size;
+    } while (offset < buffer.length);
     return this.lastErrorCode;
   }
   private getWordAt(buffer: Buffer, position: number): number { return (buffer[position] << 8) | buffer[position + 1]; }

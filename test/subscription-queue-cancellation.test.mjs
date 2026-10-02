@@ -12,12 +12,12 @@ test('pre-canceled and queued subscription creation preserves the active operati
   const markFaulted = S7CommPlusSubscription.prototype.markFaulted;
   try {
     for (const vector of cases) for (const typedReason of [false, true]) {
-      const client = new S7CommPlusClient({ address: 'plc', port: 12345 }); mockConnectedSession(client);
+      const client = new S7CommPlusClient({ enableWrites: true, address: 'plc', port: 12345 }); mockConnectedSession(client);
       let readCalls = 0, createCalls = 0, faults = 0, release, enter;
       const entered = new Promise(resolve => { enter = resolve; });
       const held = new Promise(resolve => { release = resolve; });
       client.protocolSession.readValues = async () => { readCalls++; enter(); await held; return { result: 0, values: [new ValueInt(42)], errors: [0n] }; };
-      const create = async () => { createCalls++; return { result: 0, subscriptionObjectId: 42 }; };
+      const create = async () => { createCalls++; return { result: 0, jobObjectId: 41, subscriptionObjectId: 42 }; };
       client.protocolSession.createTagSubscription = client.protocolSession.createAlarmSubscription
         = client.protocolSession.createTisWatchSubscription = client.protocolSession.createTisTraceSubscription = create;
       S7CommPlusSubscription.prototype.markFaulted = function(error) { faults++; return markFaulted.call(this, error); };

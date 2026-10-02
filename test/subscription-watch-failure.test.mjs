@@ -9,11 +9,11 @@ test('public watch loop matches C# diagnostic errors, timeout threshold and null
   const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(vector => vector.kind === 'subscriptionWatchFailure');
   assert.equal(cases.length, 16);
   for (const vector of cases) {
-    const client = new S7CommPlusClient({ address: 'plc' }); mockConnectedSession(client);
-    client.protocolSession.createTransport({ address: 'plc', port: 102, localTsap: 0x600,
+    const client = new S7CommPlusClient({ enableWrites: true, address: 'plc' }); mockConnectedSession(client);
+    client.protocolSession.createTransport({ enableWrites: true, address: 'plc', port: 102, localTsap: 0x600,
       remoteTsap: Buffer.from('SIMATIC-ROOT-HMI'), connectTimeout: 1000 });
     client.protocolSession.lastErrorDetail = 'watch detail'; let waits = 0, deletes = 0, subscription;
-    client.protocolSession.createTisWatchSubscription = async () => ({ result: 0, subscriptionObjectId: 42 });
+    client.protocolSession.createTisWatchSubscription = async () => ({ result: 0, jobObjectId: 41, subscriptionObjectId: 42 });
     Object.defineProperty(client.protocolSession, 'lastTisWatchDiagnostic', { get: () => vector.diagnostic });
     client.protocolSession.waitForTisWatchNotifications = async () => {
       waits++; await new Promise(resolve => setTimeout(resolve, 30));

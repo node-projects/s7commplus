@@ -8,6 +8,8 @@ import { GetVariableResponse } from '../core/get-variable-response.js';
 import { GetVarSubstreamedResponse } from '../core/get-var-substreamed-response.js';
 import { CreateObjectRequest } from '../core/create-object-request.js';
 import { CreateObjectResponse } from '../core/create-object-response.js';
+import { SetVariableResponse } from '../core/set-variable-response.js';
+import { S7CommPlusProtocolConstants } from './protocol-constants.js';
 import { SetMultiVariablesRequest } from '../core/multi-variable-requests.js';
 import { SetMultiVariablesResponse } from '../core/multi-variable-responses.js';
 import { ValueInt } from '../core/primitive-values.js';
@@ -74,6 +76,18 @@ export class S7CommPlusProtocolRequests {
     request.transportFlags = 0x74; request.inObjectId = objectId; request.address = address; request.value = value;
     return requireClrReference(this.session).sendFunction(request);
   }
+  async setVariableAcknowledged(objectId: number, address: number, value: PValue | null): Promise<number> {
+    if (objectId === 0 || value === null) return invalidParams;
+    const request = new SetVariableRequest(2);
+    request.transportFlags = S7CommPlusProtocolConstants.requestWithResponseTransportFlags;
+    request.inObjectId = objectId; request.address = address; request.value = value;
+    const result = await this.sendAndReceive(request);
+    if (result !== 0) return result;
+    const response = SetVariableResponse.deserializeFromPdu(requireClrReference(this.session).receivedPdu);
+    if (response === null) return invalidPdu;
+    const checked = requireClrReference(this.session).checkResponse(request, response);
+    return checked !== 0 ? checked : response.returnValue !== 0n ? S7Consts.errCliFunctionRefused : 0;
+  }
   async setMultiVariablesRaw(inObjectId: number, addressFields: Iterable<number> | null, values: Iterable<PValue> | null): Promise<number> {
     if (addressFields === null || values === null) return invalidParams;
     const request = new SetMultiVariablesRequest(2);
@@ -83,7 +97,9 @@ export class S7CommPlusProtocolRequests {
     const result = await this.sendAndReceive(request);
     if (result !== 0) return result;
     const response = SetMultiVariablesResponse.deserializeFromPdu(requireClrReference(this.session).receivedPdu);
-    return response === null ? invalidPdu : requireClrReference(this.session).checkResponse(request, response);
+    if (response === null) return invalidPdu;
+    const checked = requireClrReference(this.session).checkResponse(request, response);
+    return checked !== 0 ? checked : response.returnValue !== 0n || [...requireClrReference(response.errorValues).values()].some(value => value !== 0n) ? S7Consts.errCliFunctionRefused : 0;
   }
   private sendAndReceive(request: IS7pRequest): Promise<number> { return requireClrReference(this.session).sendFunctionAndWait(request); }
 }

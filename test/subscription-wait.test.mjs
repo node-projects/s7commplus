@@ -7,8 +7,8 @@ import { S7Consts } from '../dist/net/errors.js';
 import { mockConnectedSession } from './helpers/connected-client.mjs';
 
 function fixture() {
-  const client = new S7CommPlusClient({ address: 'unused', requestTimeout: 10 }); mockConnectedSession(client);
-  client.protocolSession.createTransport({ address: 'unused', port: 102, localTsap: 0x600,
+  const client = new S7CommPlusClient({ enableWrites: true, address: 'unused', requestTimeout: 10 }); mockConnectedSession(client);
+  client.protocolSession.createTransport({ enableWrites: true, address: 'unused', port: 102, localTsap: 0x600,
     remoteTsap: Buffer.from('SIMATIC-ROOT-HMI'), connectTimeout: 1000 });
   return client;
 }
@@ -20,7 +20,7 @@ test('TIS waits preserve C# notification budgets and request timeout while waiti
     const client = fixture(), waits = [], requestTimeouts = [], budgets = []; let subscription, deletes = 0;
     const runWithTimeout = client.runWithTimeoutAsync.bind(client);
     client.runWithTimeoutAsync = (operation, action, timeout, signal) => { budgets.push(timeout); return runWithTimeout(operation, action, timeout, signal); };
-    client.protocolSession.createTisWatchSubscription = client.protocolSession.createTisTraceSubscription = async () => ({ result: 0, subscriptionObjectId: 42 });
+    client.protocolSession.createTisWatchSubscription = client.protocolSession.createTisTraceSubscription = async () => ({ result: 0, jobObjectId: 41, subscriptionObjectId: 42 });
     client.protocolSession.waitForTisWatchNotifications = client.protocolSession.waitForTisTraceNotifications = async (_id, timeout) => {
       waits.push(timeout); requestTimeouts.push(client.protocolSession.readTimeout);
       await new Promise(resolve => setTimeout(resolve, 50)); void subscription.stopAsync();
@@ -45,7 +45,7 @@ test('TIS wait failures publish client error/state before subscription fault and
     const client = fixture(), events = []; let deletes = 0;
     client.on('communicationError', () => events.push('client-error'));
     client.on('connectionStateChanged', args => { if (args.newState === S7CommPlusConnectionState.Faulted) events.push('client-fault'); });
-    client.protocolSession.createTisWatchSubscription = client.protocolSession.createTisTraceSubscription = async () => ({ result: 0, subscriptionObjectId: 42 });
+    client.protocolSession.createTisWatchSubscription = client.protocolSession.createTisTraceSubscription = async () => ({ result: 0, jobObjectId: 41, subscriptionObjectId: 42 });
     const typed = new S7CommPlusTimeoutException('Wait', 'unused', S7Consts.errCliJobTimeout, 'original');
     client.protocolSession.waitForTisWatchNotifications = client.protocolSession.waitForTisTraceNotifications = async () => {
       await new Promise(resolve => setTimeout(resolve, 30)); throw typed;

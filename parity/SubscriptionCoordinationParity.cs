@@ -39,7 +39,7 @@ internal static class SubscriptionCoordinationParity
     }
     private static async Task<object> Ownership(string flavor) {
         var session = new FakeS7CommPlusSession();
-        var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc" }, () => session); await client.ConnectAsync();
+        var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, Address = "plc" }, () => session); await client.ConnectAsync();
         var gate = (SemaphoreSlim)typeof(S7CommPlusClient).GetField("_operationGate", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(client);
         gate.Wait();
         var options = new S7CommPlusSubscriptionOptions { CycleTimeMilliseconds = 123, NotificationTimeout = TimeSpan.FromTicks(1234567), InitialCreditLimit = 23, CreditLimitStep = 17, DeleteOnStop = false };
@@ -87,8 +87,8 @@ internal static class SubscriptionCoordinationParity
     private static async Task<object> Snapshot(string languages, string mode, string cleanup, bool throwingListener) {
         var liveSession = new FakeS7CommPlusSession { LastErrorDetail = "live detail" };
         var snapshotSession = new FakeS7CommPlusSession { LastErrorDetail = "snapshot detail" };
-        var live = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "live" }, () => liveSession);
-        var snapshot = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "snapshot" }, () => snapshotSession);
+        var live = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, Address = "live" }, () => liveSession);
+        var snapshot = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, Address = "snapshot" }, () => snapshotSession);
         await live.ConnectAsync(); await snapshot.ConnectAsync();
         var calls = new List<string>(); var events = new List<string>(); var waits = 0;
         using var earlyPublished = new ManualResetEventSlim(); using var readFinished = new ManualResetEventSlim();
@@ -135,7 +135,7 @@ internal static class SubscriptionCoordinationParity
         await live.DisposeAsync(); await snapshot.DisposeAsync(); return record;
     }
     private static async Task<object> MetadataGuard(string operation, int language, bool disposed) {
-        var session = new FakeS7CommPlusSession(); var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc" }, () => session);
+        var session = new FakeS7CommPlusSession(); var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, Address = "plc" }, () => session);
         if (disposed) await client.DisposeAsync(); Exception fault = null;
         try { if (operation == "active") await client.GetActiveAlarmsAsync(language); else await client.GetTextListsAsync(new[] { language }); }
         catch (Exception error) { fault = error; }
@@ -144,7 +144,7 @@ internal static class SubscriptionCoordinationParity
     }
     private static async Task<object> RetryCallback(string stage, string exception, int port) {
         var logger = new ThrowingLogger(); var session = new FakeS7CommPlusSession { LastErrorDetail = "retry detail" };
-        var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = port, Logger = logger }, () => session);
+        var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, Address = "plc", Port = port, Logger = logger }, () => session);
         await client.ConnectAsync(); logger.Entries.Clear();
         var original = exception == "raw" ? (Exception)new InvalidOperationException("Callback failure.")
             : new S7CommPlusConnectionException("Callback", "retained", S7Consts.errCliAccessDenied, exception == "transient", "Callback failure.");

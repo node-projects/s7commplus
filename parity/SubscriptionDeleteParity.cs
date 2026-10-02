@@ -19,7 +19,7 @@ internal static class SubscriptionDeleteParity
         foreach (var mode in new[] { "disabled", "absent", "closed", "faulted", "success", "status", "throws", "delayed" })
         {
             var logger = new Logger();
-            var options = new S7CommPlusClientOptions { Address = "plc", RequestTimeout = TimeSpan.FromMilliseconds(10), DisconnectTimeout = TimeSpan.FromMilliseconds(250), Logger = logger };
+            var options = new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", RequestTimeout = TimeSpan.FromMilliseconds(10), DisconnectTimeout = TimeSpan.FromMilliseconds(250), Logger = logger };
             var session = new FakeS7CommPlusSession();
             var client = new S7CommPlusClient(options, () => session); client.ConnectAsync().GetAwaiter().GetResult(); logger.Levels.Clear();
             var subscription = new S7CommPlusTagSubscription(new Dictionary<uint, PlcTag>());

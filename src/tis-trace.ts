@@ -1,3 +1,4 @@
+import { S7CommPlusTraceReference } from './trace-models.js';
 // Port of S7CommPlusTisTrace.cs. LGPL-3.0-or-later.
 import { S7CommPlusSubscription } from './subscriptions.js';
 import { isNullOrWhiteSpace } from './internal/string-compatibility.js';
@@ -8,7 +9,7 @@ export class S7CommPlusTisTraceRequest {
   triggerBlob: Buffer | null = emptyByteArray;
   interpretationBlob: Buffer | null = emptyByteArray;
   largeBufferSizeUsed = 0;
-  useContinuingJob = false;
+  useContinuingJob = true;
   clientData: Buffer | null = null;
   jobName: string | null = 'S7pDriver_TisTraceJob';
   lastLifecycleStage: string | null = '';
@@ -26,6 +27,8 @@ export class S7CommPlusTisTraceRequest {
   }
 }
 export class S7CommPlusTisTraceNotification {
+  get isCompleted(): boolean { return S7CommPlusTisTraceResultStatus.isCompleted(this.rawResult); }
+  get hasResultData(): boolean { return this.rawResult.length !== 0 || this.rawLargeBuffer.length !== 0; }
   readonly rawResult: Buffer; readonly rawLargeBuffer: Buffer;
   constructor(readonly timestamp: bigint, readonly sequenceNumber: number, readonly creditTick: number,
     readonly jobEnabled: boolean | null, readonly notificationCredit: number | null, rawResult: Buffer | null, rawLargeBuffer: Buffer | null) {
@@ -36,7 +39,20 @@ export class S7CommPlusTisTraceNotificationEventArgs {
   constructor(readonly notification: S7CommPlusTisTraceNotification) { requireClrArgument(notification, 'notification'); }
 }
 export class S7CommPlusTisTraceSubscription extends S7CommPlusSubscription {
+  private reference: S7CommPlusTraceReference;
+  private latest: S7CommPlusTisTraceNotification | null = null;
+  constructor(traceReference: S7CommPlusTraceReference) { super(); this.reference = requireClrArgument(traceReference, 'traceReference'); }
+  get traceReference(): S7CommPlusTraceReference { return this.reference; }
+  get latestResult(): S7CommPlusTisTraceNotification | null { return this.latest; }
+  updateTraceReference(traceReference: S7CommPlusTraceReference): void { this.reference = requireClrArgument(traceReference, 'traceReference'); }
   publish(notification: S7CommPlusTisTraceNotification | null): void {
+    if (notification?.isCompleted) this.latest = notification;
     if (notification) this.emit('notificationReceived', new S7CommPlusTisTraceNotificationEventArgs(notification));
+  }
+}
+
+export class S7CommPlusTisTraceResultStatus {
+  static isCompleted(rawResult: Uint8Array | null): boolean {
+    return rawResult != null && rawResult.length > 18 && rawResult[0] === 0x0c && rawResult[16] !== 0 && rawResult[17] !== 0 && rawResult[18] !== 0;
   }
 }

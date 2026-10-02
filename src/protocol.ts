@@ -189,8 +189,12 @@ export function frames(payload: Buffer, version: number, maxPayload = S7CommPlus
   if (!Number.isInteger(maxPayload) || maxPayload < 1 || maxPayload > 65535) throw new RangeError('Invalid fragment size');
   const protectedFrame = version === 3 && legacySessionKey !== undefined;
   if (protectedFrame) {
-    maxPayload -= LegacyOmsConstants.packetDigestFieldLength;
-    if (maxPayload <= 0 || payload.length > maxPayload) throw new ProtocolError('Legacy request exceeds single-frame payload limit');
+    if (payload.length > 65535 - LegacyOmsConstants.packetDigestFieldLength) throw new ProtocolError('Legacy request exceeds single-frame payload limit');
+    const digest = Buffer.alloc(LegacyOmsConstants.packetDigestLength);
+    HarpoPacketDigest.calculateDigest(digest, payload, legacySessionKey!);
+    return [new Writer().u8(S7CommPlusProtocolConstants.frameMarker).u8(version)
+      .u16(payload.length + LegacyOmsConstants.packetDigestFieldLength).u8(LegacyOmsConstants.packetDigestLength)
+      .bytes(digest).bytes(payload).u8(S7CommPlusProtocolConstants.frameMarker).u8(version).u16(0).build()];
   }
   const result: Buffer[] = [];
   for (let offset = 0; offset < payload.length; offset += maxPayload) {

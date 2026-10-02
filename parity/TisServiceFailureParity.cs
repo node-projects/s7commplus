@@ -61,8 +61,8 @@ internal static class TisServiceFailureParity
                     return harness.Send(0, TisCreateParity.Response(Functioncode.CreateObject, 0, job ? new uint[] { 100 } : new uint[] { 200, 201 }),
                         mode == (job ? "job" : "subscription"));
                 }
-                if (request is SetMultiVariablesRequest)
-                    return harness.Send(mode.StartsWith("failed") ? 77 : 0, TisCreateParity.Response(Functioncode.SetMultiVariables, 0, null), mode == "enable");
+                if (request is SetMultiVariablesRequest || request is SetVariableRequest)
+                    return harness.Send(mode.StartsWith("failed") ? 77 : 0, TisCreateParity.Response((ushort)(request is SetVariableRequest ? Functioncode.SetVariable : Functioncode.SetMultiVariables), 0, null), mode == "enable");
                 return harness.Send(17);
             };
             harness.Session.OnDelete = id => harness.Delete(id, mode == (id == 200 ? "failedSubCleanup" : "failedJobCleanup"));
@@ -74,7 +74,7 @@ internal static class TisServiceFailureParity
                 ClientData = new byte[] { 6 }, LargeBufferSizeUsed = 4096, UseContinuingJob = flavor == "continuing", JobName = "Job測試"
             };
             if (mode == "watchClone") ((S7CommPlusTisWatchRequest)request).ResultModel.WatchPoints.Add(null);
-            var arguments = new object[] { request, 0u }; int? result = null;
+            var arguments = flavor == "watch" ? new object[] { request, 0u } : new object[] { request, 0u, 0u }; int? result = null;
             var error = Run(() => result = (int)service.GetType().GetMethod("Create").Invoke(service, arguments));
             yield return new { kind = "tisServiceCreateFailure", flavor, mode, result, error = Fault(error), sameFailure = ReferenceEquals(error, harness.Injection),
                 stage = request.GetType().GetProperty("LastLifecycleStage").GetValue(request), diagnostic = Diagnostic(service),
@@ -106,7 +106,7 @@ internal static class TisServiceFailureParity
             if (mode == "pollParserThrow") harness.Session.NotificationResult = 77;
             harness.Session.OnWait = () => { if (mode == "waitThrow") throw harness.Injection; };
             harness.Session.OnRequest = request => {
-                if (request is SetVariableRequest) return harness.Send(0, null, mode == "creditThrow");
+                if (request is SetVariableRequest) return harness.Send(0, flavor == "trace" ? TisCreateParity.Response(Functioncode.SetVariable, 0, null) : null, mode == "creditThrow");
                 var streamed = request is GetVarSubstreamedRequest;
                 if (mode == "fallbackThrow" && !streamed) return harness.Send(91);
                 return harness.Send(0, TisPollParity.Response(streamed, new ValueBlob(0, mode == "noNotification" ? Array.Empty<byte>() : new byte[] { 128, 0, 0, 3 })),

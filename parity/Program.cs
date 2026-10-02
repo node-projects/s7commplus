@@ -9,6 +9,12 @@ if (args.Length == 2 && args[0] == "--implementation-batch") {
     return;
 }
 
+if (args.Length == 2 && args[0] == "--upstream-trace") {
+ File.WriteAllText(args[1], JsonSerializer.Serialize(UpstreamTraceLifecycleParity.Generate(), new JsonSerializerOptions{WriteIndented=true})); return;
+}
+if (args.Length == 2 && args[0] == "--upstream-fixtures") {
+ File.WriteAllText(args[1], JsonSerializer.Serialize(TisTraceNotificationParity.Generate().Concat(TisCreateParity.Generate()).Concat(TisServiceFailureParity.Generate()).Concat(TisPollParity.Generate()).Concat(TisDeleteParity.Generate()).Concat(SubscriptionClientBehaviorParity.Generate()).Concat(SubscriptionCoordinationParity.Generate()).Concat(SubscriptionActiveCancellationParity.Generate()).Concat(SubscriptionCreationFailureParity.Generate()).Concat(SubscriptionQueueCancellationParity.Generate()).Concat(SubscriptionTimeoutSequenceParity.Generate()).Concat(SubscriptionThrownFailureParity.Generate()), new JsonSerializerOptions{WriteIndented=true})); return;
+}
 // Focused execution keeps numeric algorithm iteration independent of the full corpus.
 if (args.Length == 2 && args[0] == "--browser-traversal") {
     File.WriteAllText(args[1], JsonSerializer.Serialize(BrowserTraversalParity.Generate(), new JsonSerializerOptions { WriteIndented = true }));
@@ -351,6 +357,7 @@ vectors.AddRange(BlockInterfaceParity.Generate());
 vectors.AddRange(CommentBoundaryParity.Generate());
 vectors.AddRange(SymbolCommentParity.Generate());
 vectors.AddRange(TisTraceParity.Generate());
+vectors.AddRange(UpstreamTraceLifecycleParity.Generate());
 vectors.AddRange(TisWatchParity.Generate());
 vectors.AddRange(TisModelBehaviorParity.Generate());
 vectors.AddRange(TisServiceFailureParity.Generate());

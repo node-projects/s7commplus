@@ -349,24 +349,7 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
     return this.connectionCallbackFailures.run(this.connectionCallbackFailures.getStore() ?? new WeakSet(), async () => {
       this.legacyChallenge.legacyPublicKeyFallbackFingerprints = null;
       this.legacyChallenge.legacyAttemptedPublicKeyFingerprint = null;
-      const attempt = (transport: TransportOptions, selectedOptions: S7CommPlusClientOptions, role: LegacyServerSessionRole) =>
-        this.connectLegacyChallengeWithPublicKeyFallback(transport, selectedOptions, role, signal, beforeAttempt);
-      const usesEngineeringTsap = transportOptions.remoteTsap.equals(Buffer.from('SIMATIC-ROOT-ES'));
-      let result = await attempt(transportOptions, options, LegacyServerSessionRole.EngineeringSystem);
-      if (result === S7Consts.errS7CommPlusLegacyAuthentication) {
-        this.logConnectionMessage(options, 'debug', `Legacy S7CommPlus ES session role was rejected by PLC ${options.address}:${options.port}; retrying HMI session role.`);
-        result = await attempt(transportOptions, options, LegacyServerSessionRole.Hmi);
-      }
-      if (result !== 0 && !usesEngineeringTsap && transportOptions.remoteTsap.equals(Buffer.from('SIMATIC-ROOT-HMI'))) {
-        const engineeringOptions = options.clone(); engineeringOptions.remoteTsap = 'SIMATIC-ROOT-ES';
-        const engineeringTransport = { ...transportOptions, remoteTsap: engineeringOptions.remoteTsapBytes };
-        this.logConnectionMessage(options, 'debug', `Legacy S7CommPlus connection to PLC ${options.address}:${options.port} failed with ${result}; retrying alternate TSAP ${engineeringOptions.remoteTsap}.`);
-        result = await attempt(engineeringTransport, engineeringOptions, LegacyServerSessionRole.EngineeringSystem);
-        if (result === S7Consts.errS7CommPlusLegacyAuthentication) {
-          this.logConnectionMessage(options, 'debug', `Legacy S7CommPlus alternate ES session role was rejected by PLC ${options.address}:${options.port}; retrying HMI session role on alternate TSAP.`);
-          result = await attempt(engineeringTransport, engineeringOptions, LegacyServerSessionRole.Hmi);
-        }
-      }
+      const result = await this.connectLegacyChallengeWithPublicKeyFallback(transportOptions, options, options.legacySessionRole, signal, beforeAttempt);
       const fingerprint = this.legacyChallenge.legacyAttemptedPublicKeyFingerprint as string | null;
       if (result === 0 && !options.legacyPublicKeyResolver && isNullOrWhiteSpace(options.legacyPublicKeyId) && !isNullOrWhiteSpace(fingerprint))
         options.legacyPublicKeyFingerprintOverride = fingerprint;
@@ -971,6 +954,12 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
   waitForTisWatchNotifications(objectId: number, timeout: number) { return this.tisWatchSubscriptions.waitForNotifications(objectId, timeout); }
   deleteTisWatchSubscription(objectId: number) { return this.tisWatchSubscriptions.delete(objectId); }
   get lastTisWatchDiagnostic(): string { return this.tisWatchSubscriptions.lastDiagnostic; }
+  attachTisTraceSubscription(id: number, name: string | null) { return this.tisTraceSubscriptions.attach(id, name); }
+  getInstalledTraces(includeResultData: boolean) { return this.tisTraceSubscriptions.getInstalledTraces(includeResultData); }
+  getStoredTraceMeasurements(includeResultData: boolean) { return this.tisTraceSubscriptions.getStoredMeasurements(includeResultData); }
+  setTisTraceJobEnabled(id: number, enabled: boolean) { return this.tisTraceSubscriptions.setEnabled(id, enabled); }
+  deleteTisTraceJob(id: number) { return this.tisTraceSubscriptions.deleteJob(id); }
+  deleteStoredTraceMeasurement(id: number) { return this.tisTraceSubscriptions.deleteStoredMeasurement(id); }
   createTisTraceSubscription(request: S7CommPlusTisTraceRequest) { return this.tisTraceSubscriptions.create(request); }
   waitForTisTraceNotifications(objectId: number, timeout: number) { return this.tisTraceSubscriptions.waitForNotifications(objectId, timeout); }
   deleteTisTraceSubscription(objectId: number) { return this.tisTraceSubscriptions.delete(objectId); }
@@ -1254,6 +1243,7 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
     return 0; // C# reports integrity differences diagnostically but does not reject them here.
   }
   async deleteObject(objectId: number): Promise<number> {
+    this.lastErrorDetail = "";
     const wire = this.wireTransport;
     const request = new DeleteObjectRequest(2); request.deleteObjectId = objectId;
     const result = await this.sendFunctionAndWait(request);
@@ -1270,7 +1260,9 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
     const response = DeleteObjectResponse.deserializeFromPdu(this.receivedPdu, true);
     const checked = this.checkResponse(request, response);
     if (checked !== 0) return checked;
-    return response!.returnValue === 0n ? 0 : -1;
+    if (response!.returnValue === 0n) return 0;
+    this.lastErrorDetail = `DeleteObject for object ${objectId} was rejected with return value 0x${response!.returnValue.toString(16).toUpperCase().padStart(16, '0')}.${response!.errorObject ? ' ' + response!.errorObject.toString() : ''}`;
+    return -1;
   }
   async tryDisconnect(timeoutMilliseconds = 2000): Promise<number> {
     return this.requestTimeoutScope.run({ value: this.requestTimeoutOverride }, async () => {

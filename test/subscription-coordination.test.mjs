@@ -18,7 +18,7 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 const hex = bytes => bytes.toString('hex').toUpperCase();
 
 async function connected(address) {
-  const options = Object.assign(new S7CommPlusClientOptions(), { address });
+  const options = Object.assign(new S7CommPlusClientOptions(), { writeEnabled: true, address });
   const client = new S7CommPlusClient(options), session = client.protocolSession;
   session.connect = async (_config, _options, _signal, beforeAttempt) => {
     beforeAttempt?.(); const wire = session.createTransport({ address, port: 102, localTsap: 0x600,
@@ -52,7 +52,7 @@ test('Queued subscription creation retains C# caller snapshots, shared tags and 
     client.protocolSession.createTisTraceSubscription = async request => {
       requestCopied = request !== traceRequest; buffersCopied = request.requestBlob !== traceRequest.requestBlob && request.clientData !== traceRequest.clientData;
       calls.push(`create:${hex(request.requestBlob)}:${hex(request.triggerBlob)}:${hex(request.interpretationBlob)}:${hex(request.clientData)}:${request.jobName}`);
-      return { result: 0, subscriptionObjectId: 1 };
+      return { result: 0, jobObjectId: 1, subscriptionObjectId: 2 };
     };
     for (const name of ['TagSubscriptionNotifications', 'AlarmNotifications', 'TisWatchNotifications', 'TisTraceNotifications'])
       client.protocolSession[`waitFor${name}`] = async (id, timeout, step) => { calls.push(`wait:${id}:${timeout}:${step ?? 'none'}`); entered.resolve(); await finish.promise; return { result: 0, notifications: null }; };
@@ -123,7 +123,7 @@ test('Alarm snapshots match C# language selection, buffered notifications, retri
 
 test('Active alarm and text-list guards retain C# language diagnostics before disposal and connection', async () => {
   for (const v of cases('alarmMetadataGuard', 12)) {
-    const client = new S7CommPlusClient({ address: 'plc' }); if (v.disposed) await client.disposeAsync();
+    const client = new S7CommPlusClient({ enableWrites: true, address: 'plc' }); if (v.disposed) await client.disposeAsync();
     let error = null, connects = 0;
     client.connectCore = async () => { connects++; throw new Error('Unexpected connect'); };
     try { if (v.operation === 'active') await client.getActiveAlarmsAsync(v.language); else await client.getTextListsAsync([v.language]); }
@@ -135,7 +135,7 @@ test('Active alarm and text-list guards retain C# language diagnostics before di
 
 test('Retry event and logger failures retain C# identity, publication count and typed catch behavior', async () => {
   for (const v of cases('clientRetryCallback', 12)) {
-    const options = Object.assign(new S7CommPlusClientOptions(), { address: 'plc', port: v.port });
+    const options = Object.assign(new S7CommPlusClientOptions(), { writeEnabled: true, address: 'plc', port: v.port });
     const logs = []; let loggerFailure = null;
     options.logger = { log(_level, message) { logs.push(message); if (loggerFailure) throw loggerFailure; } };
     const client = new S7CommPlusClient(options), errors = [], states = [];

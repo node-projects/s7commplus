@@ -33,11 +33,17 @@ try {
     import { ValueWString, ValueWStringArray, ValueWStringSparseArray, PlcTagChar, PlcTagString, PlcTagStringArray, PlcTagWString, ItemAddress,
       S7CommPlusClientBlockContent, S7CommPlusProgrammingLanguage, S7CommPlusBlockType,
       S7CommPlusTisTraceRequest, S7CommPlusTisWatchRequest, S7CommPlusTisValueModel,
+      S7CommPlusSessionRole, S7CommPlusTraceReference, S7CommPlusInstalledTrace, S7CommPlusTraceQueryOptions, S7CommPlusStoredTraceMeasurement,
       S7CommPlusClientOptions, S7CommPlusClient, S7CommPlusTagAccessorCatalog, PlcTag, VarInfo, Browser, NodeType,
       Reader, Writer, TagAccessorCatalogReader, TagAccessorCatalogWriter } from ${JSON.stringify(name)};
     import { S7CommPlusProtocolSession } from ${JSON.stringify('./node_modules/' + name + '/dist/internal/native-protocol-session.js')};
     const connectionStatus: Promise<number> = new S7CommPlusProtocolSession().connect(new S7CommPlusClientOptions());
     const client = new S7CommPlusClient(new S7CommPlusClientOptions());
+    const traceOptions = new S7CommPlusClientOptions(); traceOptions.sessionRole = S7CommPlusSessionRole.EngineeringSystem; traceOptions.remoteTsap = null;
+    const traceReference = new S7CommPlusTraceReference('external:ID', 'Trace', 42, 621355968000000000n);
+    const traceList: Promise<readonly S7CommPlusInstalledTrace[]> = client.getInstalledTracesAsync(new S7CommPlusTraceQueryOptions());
+    const resolvedTrace: Promise<S7CommPlusInstalledTrace | null> = client.getInstalledTraceAsync(traceReference);
+    const storedTraces: Promise<readonly S7CommPlusStoredTraceMeasurement[]> = client.getStoredTraceMeasurementsAsync(true);
     const nullableBrowse: Promise<readonly VarInfo[]> = client.browseAsync(null);
     const browser = new Browser();
     browser.setTypeInfoContainerObjects(null);

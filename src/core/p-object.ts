@@ -52,6 +52,7 @@ export class PObject implements PObjectData {
   addAttribute(attributeId: number, value: PValue): void {
     addClrDictionaryEntry(this.attributes, attributeId, value);
   }
+  setDecodedAttribute(attributeId: number, value: PValue): void { requireClrReference(this.attributes).set(attributeId, value); }
   getAttribute(attributeId: number): PValue {
     return getClrDictionaryEntry(this.attributes, attributeId);
   }
@@ -127,7 +128,7 @@ export class PObject implements PObjectData {
         case ElementID.Attribute: {
           const id = buffer.count();
           const valueStart = buffer.offset;
-          object.addAttribute(id, ProtocolValue.deserialize(buffer));
+          object.setDecodedAttribute(id, ProtocolValue.deserialize(buffer));
           valueBytes += buffer.offset - valueStart;
           break;
         }

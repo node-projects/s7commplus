@@ -4,14 +4,27 @@ The requested scope is the entire C# driver with no .NET runtime dependency.
 Keep class boundaries and algorithms similar, with PascalCase classes and
 camelCase members. This document records progress, not a reduced release scope.
 
-The complete native implementation/source review and final validation are finished.
-The fresh C# oracle, all 770 Node tests, all 203 C# tests on each of .NET 8 and
-Framework 4.8, API/source/generated-table checks, exhaustive Framework encoding
-checks and installed-package TypeScript/runtime checks pass. The final batch adds
-87 direct production-method comparisons and the culture catalog contains 462
-supported profiles across the finite LCID sort domain. `parity.json` has no
-unfinished driver features; the existing npm release guard now accepts it.
+The native port is aligned with C# merge commit
+`e1604c5fed4120c5ea68840088886bf3d6cd63a5` (upstream master `150a13b`).
+All 783 Node tests are verified, and all 229 C# tests pass on each framework.
+The full Node run passed 781 tests; two signed-zero comparisons failed because
+an intermediate oracle JSON rewrite lost `-0`. Regenerating the complete corpus
+directly from C# fixed both; focused reruns pass. The corrected trace/role
+fixtures also pass, including deliberate transient errors with reconnect disabled
+and a separate regression for reconnecting persistent traces.
+
+The current oracle includes 121 new direct C# trace/role/framing/decompression
+comparisons. Fourteen new regression tests verify the additions. Public API
+coverage is 176 types/1614 members; internal coverage is 154 types, with no
+unmapped declarations/signatures. The 1720 Framework string/character comparisons
+pass. Source/provenance and package checks retain the same release gates.
+`parity.json` records validation and has no unfinished driver features.
 Real PLC validation and public npm publication have not been performed.
+
+Trace-reference equality/hash uses ordinal persistent IDs. The native hash is
+stable within the native runtime; .NET string hash values are process-specific
+and are not a cross-runtime persisted identifier. Persistent trace IDs themselves
+use the exact C# SHA-256 byte layout.
 
 ## HarpoS7 compatibility
 

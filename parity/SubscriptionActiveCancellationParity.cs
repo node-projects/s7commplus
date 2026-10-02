@@ -21,7 +21,7 @@ internal static class SubscriptionActiveCancellationParity
             session.CreateTisTraceSubscriptionHandler = _ => Hold();
             session.CreateAlarmSubscriptionHandler = (_, _) => Hold();
             session.CpuCultureInfoHandler = () => (Hold(), new S7CommPlusCpuCultureInfo(new[] { 1033 }));
-            var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = 12345,
+            var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = 12345,
                 RequestTimeout = TimeSpan.FromMilliseconds(1200) }, () => session);
             client.ConnectAsync().GetAwaiter().GetResult();
             var events = new List<string>();

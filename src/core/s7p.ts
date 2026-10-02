@@ -61,7 +61,7 @@ export class S7p {
         case ElementID.TerminatingObject: terminate = true; break;
         case ElementID.Attribute: {
           const id = this.decodeUInt32Vlq(buffer); length += id.length;
-          object!.addAttribute(id.value, PValue.deserialize(buffer));
+          object!.setDecodedAttribute(id.value, PValue.deserialize(buffer));
           break;
         }
         case ElementID.StartOfTagDescription: break;

@@ -28,3 +28,7 @@ parity-framework/bin/
 parity-framework/obj/
 
 csharp-source/
+
+test/upstream-trace-vectors.json
+test/upstream-fixture-vectors.json
+.upstream-*.log

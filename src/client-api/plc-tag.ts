@@ -1,4 +1,5 @@
 // Port of ClientApi/PlcTag.cs shared behavior. LGPL-3.0-or-later.
+import type { VarInfo } from './browser.js';
 import { ItemAddress } from '../address.js';
 import { PValue } from '../core/p-value.js';
 import { requireClrArgument, requireClrReference } from '../internal/clr-reference.js';
@@ -9,6 +10,16 @@ import { setNumberPreservingNaN } from '../internal/number-array.js';
 export abstract class PlcTag {
   private elements: readonly PlcTag[] = [];
   private aggregate: unknown[] | null = null;
+  private traceAddressMetadata: { opt: number; optBit: number; nonOpt: number; nonOptBit: number } | null = null;
+  get hasTraceAddressMetadata(): boolean { return this.traceAddressMetadata !== null; }
+  get traceOptimizedByteOffset(): number { return this.traceAddressMetadata?.opt ?? 0; }
+  get traceOptimizedBitOffset(): number { return this.traceAddressMetadata?.optBit ?? 0; }
+  get traceNonOptimizedByteOffset(): number { return this.traceAddressMetadata?.nonOpt ?? 0; }
+  get traceNonOptimizedBitOffset(): number { return this.traceAddressMetadata?.nonOptBit ?? 0; }
+  setTraceAddressMetadata(info: VarInfo): void {
+    requireClrArgument(info, 'varInfo');
+    this.traceAddressMetadata = { opt: info.optAddress, optBit: info.optBitoffset, nonOpt: info.nonOptAddress, nonOptBit: info.nonOptBitoffset };
+  }
   quality = 0x20;
   lastReadError = 0n;
   lastWriteError = 0n;

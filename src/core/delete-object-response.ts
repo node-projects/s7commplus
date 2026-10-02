@@ -11,6 +11,7 @@ export class DeleteObjectResponse implements IS7pResponse {
   transportFlags = 0;
   returnValue = 0n;
   deleteObjectId = 0;
+  errorObject: PObject | null = null;
   readonly functionCode = Functioncode.DeleteObject;
   sequenceNumber = 0;
   integrityId = 0;
@@ -21,7 +22,7 @@ export class DeleteObjectResponse implements IS7pResponse {
     this.returnValue = buffer.vlq(64); this.deleteObjectId = S7p.decodeUInt32(buffer).value;
     let count = buffer.offset - start;
     if ((this.returnValue & 0x4000000000000000n) !== 0n)
-      count += decodeResponseObject(buffer, new PObject()).count;
+      { this.errorObject = new PObject(); count += decodeResponseObject(buffer, this.errorObject).count; }
     const integrityStart = buffer.offset;
     if (this.withIntegrityId) this.integrityId = buffer.count();
     return count + buffer.offset - integrityStart;
@@ -31,7 +32,7 @@ export class DeleteObjectResponse implements IS7pResponse {
     return '<DeleteObjectResponse>' + EOL + tag('ProtocolVersion', this.protocolVersion)
       + tag('SequenceNumber', this.sequenceNumber) + tag('TransportFlags', this.transportFlags)
       + '<ResponseSet>' + EOL + tag('ReturnValue', this.returnValue) + tag('DeleteObjectId', this.deleteObjectId)
-      + '</ResponseSet>' + EOL + tag('WithIntegrityId', this.withIntegrityId ? 'True' : 'False')
+      + (this.errorObject?.toString() ?? '') + '</ResponseSet>' + EOL + tag('WithIntegrityId', this.withIntegrityId ? 'True' : 'False')
       + tag('IntegrityId', this.integrityId) + '</DeleteObjectResponse>' + EOL;
   }
   static deserializeFromPdu(pdu: Reader, withIntegrityId: boolean): DeleteObjectResponse | null {

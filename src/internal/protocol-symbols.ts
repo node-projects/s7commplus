@@ -34,6 +34,17 @@ function range(count: number): number[] {
   return Object.seal(result);
 }
 export class S7CommPlusProtocolSymbols {
+  static accumulateTraceAddressMetadata(info: VarInfo, type: PVartypeListElement | null): void {
+    const offset = type?.offsetInfoType;
+    if (!offset) return;
+    info.optAddress = checkedUInt(info.optAddress + offset.optimizedAddress);
+    info.nonOptAddress = checkedUInt(info.nonOptAddress + offset.nonoptimizedAddress);
+    if (type!.softdatatype === S.S7COMMP_SOFTDATATYPE_BOOL) {
+      info.optBitoffset = type!.getAttributeBitoffset();
+      info.nonOptBitoffset = type!.getBitoffsetinfoFlagClassic() ? type!.getBitoffsetinfoNonoptimizedBitoffset() : type!.getAttributeBitoffset();
+    } else if (type!.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) info.optBitoffset = type!.getBitoffsetinfoOptimizedBitoffset();
+    else { info.optBitoffset = 0; info.nonOptBitoffset = 0; }
+  }
   static isAggregatePrimitiveArray(varType: PVartypeListElement | null, remainingSymbol: string | null): boolean {
     varType = requireClrArgument(varType, 'varType');
     return (remainingSymbol == null || remainingSymbol.length === 0)
@@ -58,6 +69,7 @@ export class S7CommPlusProtocolSymbols {
       // Private source overload: address/CRC mutations precede datatype access.
       const address = this.createItemAddress(varInfo);
       const tag = PlcTags.tagFactory(varInfo!.name!, address, requireClrReference(varType).softdatatype, isAggregateArray!);
+      tag?.setTraceAddressMetadata(varInfo!);
       if (!isAggregateArray || tag == null) return tag;
       const elementTags = this.getAggregateArrayElementAccessIds(varType!)
         .map(accessId => {
@@ -74,6 +86,7 @@ export class S7CommPlusProtocolSymbols {
     const address = this.createItemAddress(varInfo);
     const aggregate = varInfo.arrayElementCount > 0;
     const tag = PlcTags.tagFactory(varInfo.name!, address, varInfo.softdatatype, aggregate);
+    tag?.setTraceAddressMetadata(varInfo);
     if (!aggregate || tag == null) return tag;
     const elementTags = this.getAggregateArrayElementAccessIdsFromVarInfo(varInfo)
       .map(accessId => PlcTags.tagFactory(`${varInfo.name}[#${accessId}]`, this.createAggregateArrayElementAddress(

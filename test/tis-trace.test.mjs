@@ -35,7 +35,7 @@ test('trace service creates both objects, enables credit, decodes notification a
   const calls = [], session = { sessionId: 1, sessionId2: 2, async deleteObject(id) { calls.push(['delete', id]); return 0; } };
   const service = new S7CommPlusTisTraceSubscriptionService(session); let creations = 0;
   service.requests.createObject = async req => {
-    const job = creations++ === 0; assert.equal(req.requestId, job ? 1 : 2); assert.equal(req.transportFlags, 0x34);
+    const job = creations++ === 0; assert.equal(req.requestId, job ? 7 : 2); assert.equal(req.transportFlags, 0x36);
     assert.equal(req.requestObject.classId, job ? Ids.TisTraceJob_Class_Rid : Ids.ClassSubscription);
     if (job) assert.deepEqual(req.requestObject.getAttribute(Ids.TisTraceJob_Interpretation).getValue(), Buffer.from([3]));
     else {
@@ -45,12 +45,8 @@ test('trace service creates both objects, enables credit, decodes notification a
     }
     return { result: 0, response: { returnValue: 0n, objectIds: job ? [100] : [200, 201] } };
   };
-  service.requests.setMultiVariablesRaw = async (id, addresses, values) => {
-    assert.equal(id, 0); assert.deepEqual(addresses, [0, 100, 1, Ids.AbstractTisJob_TisJobEnabledConf, 0, 201, 1, Ids.TisSubscriptionRef_IncrementNotificationCredit]);
-    assert.deepEqual(values.map(v => v.getValue()), [true, 1]); return 0;
-  };
-  service.requests.setVariable = async (id, attribute, value) => { calls.push(['set', id, attribute, value.getValue()]); return 0; };
-  const input = request(); assert.deepEqual(await service.create(input), { result: 0, subscriptionObjectId: 200 }); assert.equal(input.lastLifecycleStage, 'started');
+  service.requests.setVariableAcknowledged = async (id, attribute, value) => { calls.push(['set', id, attribute, value.getValue()]); return 0; };
+  const input = request(); assert.deepEqual(await service.create(input), { result: 0, jobObjectId: 100, subscriptionObjectId: 200 }); assert.equal(input.lastLifecycleStage, 'started');
   service.requests.waitNotification = async (id, timeout) => {
     assert.equal(id, 200); assert.equal(timeout, 50);
     return { result: 0, notification: { add1Timestamp: 99n, notificationSequenceNumber: 4, notificationCreditTick: 2,
@@ -61,9 +57,10 @@ test('trace service creates both objects, enables credit, decodes notification a
   assert.equal(result.result, 0); assert.equal(result.notifications[0].jobEnabled, true);
   assert.equal(result.notifications[0].notificationCredit, 6); assert.deepEqual(result.notifications[0].rawLargeBuffer, Buffer.from([7]));
   service.requests.waitNotification = async () => ({ result: 77, notification: null });
-  service.requests.setVariable = async () => 88; // C# deliberately ignores a failed credit increment after polling.
-  result = await service.waitForNotifications(200, 50); assert.equal(result.result, 0); assert.equal(result.notifications[0].sequenceNumber, 1);
-  await service.delete(200); assert.deepEqual(calls.filter(c => c[0] === 'delete'), [['delete', 200], ['delete', 100]]);
+  service.requests.getVariable = async () => { const raw = Buffer.alloc(19); raw[0] = 12; raw[16] = raw[17] = raw[18] = 1; return { result: 0, value: new ValueBlob(0, raw) }; };
+  service.requests.setVariableAcknowledged = async () => 88; // Acknowledged polling credit errors are surfaced.
+  result = await service.waitForNotifications(200, 50); assert.equal(result.result, 88); assert.equal(result.notifications[0].sequenceNumber, 1);
+  await service.delete(200); assert.deepEqual(calls.filter(c => c[0] === 'delete'), [['delete', 200]]);
   assert.equal(await service.delete(200), 0); assert.notEqual((await service.waitForNotifications(200, 50)).result, 0);
 });
 test('trace creation cleans up an allocated job on subscription rejection', async () => {

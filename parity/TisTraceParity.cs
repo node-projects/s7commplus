@@ -11,7 +11,7 @@ internal static class TisTraceParity
             var session = new Session(); var service = new S7CommPlusTisTraceSubscriptionService(session);
             var request = new S7CommPlusTisTraceRequest { RequestBlob = new byte[] { 1, 2 }, TriggerBlob = new byte[] { 3 },
                 InterpretationBlob = new byte[] { 6, 7 }, ClientData = clientData, UseContinuingJob = continuing, LargeBufferSizeUsed = 4096, JobName = "Trace測試" };
-            var result = service.Create(request, out var id);
+            var result = service.Create(request, out _, out var id);
             yield return new { kind = "tisTraceCreate", continuing, clientData = clientData?.Select(b => (int)b).ToArray(), result, id,
                 hex = session.Hex, disconnections = session.Disconnections, stage = request.LastLifecycleStage };
         }

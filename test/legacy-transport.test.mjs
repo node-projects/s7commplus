@@ -46,7 +46,7 @@ test('native COTP transport carries legacy protected PDUs, empty DT and renewed 
   response = once(transport, 'pdu'); transport.send(payload, 3);
   assert.deepEqual((await response)[0], Buffer.from([3, 0x32, 1]));
   assert.equal(emptyDt, 1); assert.equal(round, 2);
-  assert.throws(() => transport.send(Buffer.alloc(955), 3), /single-frame/);
+  assert.throws(() => transport.send(Buffer.alloc(65503), 3), /single-frame/);
 });
 
 test('real socket receive resumes after a partial-packet timeout without dropping the connection', { timeout: 5000 }, async t => {

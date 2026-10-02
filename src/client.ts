@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { S7CommPlusTraceReference, S7CommPlusTraceQueryOptions, S7CommPlusInstalledTrace, S7CommPlusStoredTraceMeasurement } from './trace-models.js';
 import { EventEmitter } from 'node:events';
 import { requireClrArgument, requireClrReference } from './internal/clr-reference.js';
 import { emptyByteArray } from './internal/empty-byte-array.js';
@@ -8,7 +10,7 @@ import { formatTimeSpanMilliseconds } from './internal/time-span-compatibility.j
 import { scheduleOperationDeadline } from './internal/operation-deadline.js';
 import { S7CommPlusTimeoutException } from './exceptions.js';
 import { S7CommPlusClientOptions } from './client-options.js';
-import { S7CommPlusSecurityMode } from './security.js';
+import { S7CommPlusSecurityMode, S7CommPlusSessionRole } from './security.js';
 import { S7CommPlusCommunicationResources } from './communication-resources.js';
 import { S7CommPlusBrowseOptions } from './browse-options.js';
 import { PlcStructureXmlParser } from './internal/plc-structure-xml-parser.js';
@@ -57,6 +59,7 @@ export interface ClientOptions {
   enableWrites?: boolean; password?: string; username?: string;
   autoReconnect?: boolean;
   tls?: TransportOptions['tls'];
+  sessionRole?: S7CommPlusSessionRole;
   securityMode?: S7CommPlusSecurityMode;
   legacyPublicKeyId?: string | null; legacyPublicKeyFallbackEnabled?: boolean;
   legacyPublicKeyResolver?: ((fingerprint: string) => Uint8Array) | null;
@@ -102,7 +105,7 @@ export class S7CommPlusClient extends EventEmitter {
     super();
     this.connectOnDemand = options instanceof S7CommPlusClientOptions || options.autoReconnect === true;
     this.legacyOptions = options instanceof S7CommPlusClientOptions ? options.clone() : Object.assign(new S7CommPlusClientOptions(), options,
-      { remoteTsap: options.remoteTsap?.toString('ascii') ?? 'SIMATIC-ROOT-HMI' });
+      { remoteTsap: options.remoteTsap?.toString('ascii') ?? null });
     if (options instanceof S7CommPlusClientOptions) {
       options.validate();
       options = { ...options, remoteTsap: options.remoteTsapBytes, enableWrites: options.writeEnabled };
@@ -133,12 +136,13 @@ export class S7CommPlusClient extends EventEmitter {
       requestTimeout: 5000, connectTimeout: 10000, disconnectTimeout: 2000, browseTimeout: 120000,
       enableWrites: false, password: '', username: '', ...options,
       autoReconnect: options.autoReconnect ?? false,
+      sessionRole: options.sessionRole ?? S7CommPlusSessionRole.Hmi,
       securityMode: options.securityMode ?? S7CommPlusSecurityMode.Tls,
       legacyPublicKeyId: options.legacyPublicKeyId ?? null, legacyPublicKeyResolver: options.legacyPublicKeyResolver ?? null,
       legacyPublicKeyFallbackEnabled: options.legacyPublicKeyFallbackEnabled ?? true,
       legacySessionKeyRefreshEnabled: options.legacySessionKeyRefreshEnabled ?? true,
       legacySessionKeyRefreshInterval: options.legacySessionKeyRefreshInterval ?? 25 * 60 * 1000,
-      remoteTsap: Buffer.from(options.remoteTsap ?? 'SIMATIC-ROOT-HMI'), tls: options.tls ? { ...options.tls } : undefined
+      remoteTsap: Buffer.from(options.remoteTsap ?? this.legacyOptions.remoteTsapBytes), tls: options.tls ? { ...options.tls } : undefined
     };
     integer(this.config.port, 65535, 'port'); if (!this.config.port) throw new RangeError('Invalid port');
     integer(this.config.localTsap, 65535, 'localTsap');
@@ -146,6 +150,7 @@ export class S7CommPlusClient extends EventEmitter {
     for (const timeout of [this.config.requestTimeout, this.config.connectTimeout, this.config.disconnectTimeout, this.config.browseTimeout]) {
       if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 0x7fffffff) throw new RangeError('Timeout must be positive and fit Int32 milliseconds');
     }
+    if (![0, 1].includes(this.config.sessionRole)) throw new RangeError('Unsupported session role');
     if (![0, 1, 2].includes(this.config.securityMode)) throw new RangeError('Unsupported security mode');
     if (this.config.legacySessionKeyRefreshEnabled) {
       if (!Number.isFinite(this.config.legacySessionKeyRefreshInterval) || this.config.legacySessionKeyRefreshInterval > 0x7fffffff || this.config.legacySessionKeyRefreshInterval <= 0) throw new RangeError('Legacy session-key refresh interval must be positive');
@@ -301,27 +306,96 @@ export class S7CommPlusClient extends EventEmitter {
         () => this.protocolSession.deleteAlarmSubscription(objectId), generation);
     }
   }
+  get lastTraceDiagnostic(): string { return this.protocolSession.lastTisTraceDiagnostic; }
+  getInstalledTracesAsync(signal?: AbortSignal): Promise<readonly S7CommPlusInstalledTrace[]>;
+  getInstalledTracesAsync(options: S7CommPlusTraceQueryOptions, signal?: AbortSignal): Promise<readonly S7CommPlusInstalledTrace[]>;
+  getInstalledTracesAsync(optionsOrSignal: S7CommPlusTraceQueryOptions | AbortSignal = new S7CommPlusTraceQueryOptions(), signal?: AbortSignal): Promise<readonly S7CommPlusInstalledTrace[]> {
+    requireClrArgument(optionsOrSignal, 'options');
+    const options = optionsOrSignal instanceof AbortSignal ? new S7CommPlusTraceQueryOptions() : optionsOrSignal;
+    signal = optionsOrSignal instanceof AbortSignal ? optionsOrSignal : signal;
+    return this.executeReadOperationAsync('GetInstalledTraces', async () => {
+      const result = await this.protocolSession.getInstalledTraces(options.includeResultData); this.throwIfError('GetInstalledTraces', result.result); return result.traces ?? [];
+    }, signal);
+  }
+  async getInstalledTraceAsync(reference: S7CommPlusTraceReference, options: S7CommPlusTraceQueryOptions | null = null, signal?: AbortSignal): Promise<S7CommPlusInstalledTrace | null> {
+    requireClrArgument(reference, 'trace');
+    return this.executeReadOperationAsync('GetInstalledTrace', async () => {
+      const result = await this.protocolSession.getInstalledTraces(options?.includeResultData ?? false); this.throwIfError('GetInstalledTrace', result.result);
+      return S7CommPlusClient.resolveInstalledTrace(reference, result.traces);
+    }, signal);
+  }
+  getStoredTraceMeasurementsAsync(includeResultData = false, signal?: AbortSignal): Promise<readonly S7CommPlusStoredTraceMeasurement[]> {
+    return this.executeReadOperationAsync('GetStoredTraceMeasurements', async () => {
+      const result = await this.protocolSession.getStoredTraceMeasurements(includeResultData);
+      this.throwIfError('GetStoredTraceMeasurements', result.result); return result.measurements ?? [];
+    }, signal);
+  }
+  async deleteStoredTraceMeasurementAsync(measurementObjectId: number, signal?: AbortSignal): Promise<void> {
+    if (measurementObjectId === 0) throw Object.assign(new RangeError("Specified argument was out of the range of valid values. (Parameter 'measurementObjectId')"), { name: 'ArgumentOutOfRangeException', paramName: 'measurementObjectId' });
+    await this.executeWriteOperationAsync('DeleteStoredTraceMeasurement', async () => this.throwIfError('DeleteStoredTraceMeasurement', await this.protocolSession.deleteStoredTraceMeasurement(measurementObjectId)), signal);
+  }
   async openTisTraceAsync(request: S7CommPlusTisTraceRequest, options?: S7CommPlusSubscriptionOptions, signal?: AbortSignal): Promise<S7CommPlusTisTraceSubscription> {
     requireClrArgument(request, 'request');
-    request.validate(); const traceRequest = request.clone();
+    if (!this.config.enableWrites) throw new S7CommPlusWriteDisabledException(this.endpoint);
+    const traceRequest = request.clone(); traceRequest.validate();
     const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
-    const subscription = new S7CommPlusTisTraceSubscription();
+    let subscription: S7CommPlusTisTraceSubscription | null = null;
     const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
     let operationGateAcquired = false;
     try {
       return await this.run('CreateTisTraceSubscription', async () => {
-        const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateTisTraceSubscription',
+        const { result, jobObjectId, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateTisTraceSubscription',
           () => this.protocolSession.createTisTraceSubscription(traceRequest), operationTimeout, signal);
-        const operation = isNullOrWhiteSpace(traceRequest.lastLifecycleStage) ? 'CreateTisTraceSubscription'
-          : `CreateTisTraceSubscription (${traceRequest.lastLifecycleStage})`;
+        const operation = isNullOrWhiteSpace(traceRequest.lastLifecycleStage) ? 'CreateTisTraceSubscription' : `CreateTisTraceSubscription (${traceRequest.lastLifecycleStage})`;
         this.throwIfError(operation, result);
-        subscription.start(() => this.runTisTraceSubscriptionLoopAsync(subscription, subscriptionOptions, subscriptionObjectId));
+        subscription = new S7CommPlusTisTraceSubscription(new S7CommPlusTraceReference(`tis-object:${jobObjectId.toString(16).toUpperCase().padStart(8, '0')}`, traceRequest.jobName!, jobObjectId));
+        const created = subscription;
+        subscription.start(() => this.runTisTraceSubscriptionLoopAsync(created, subscriptionOptions, subscriptionObjectId));
         return subscription;
       }, signal, true, () => { operationGateAcquired = true; });
-    } catch (error) {
-      if (operationGateAcquired && error instanceof S7CommPlusException) subscription.markFaulted(error);
-      throw error;
-    }
+    } catch (error) { if (operationGateAcquired && error instanceof S7CommPlusException) (subscription as S7CommPlusTisTraceSubscription | null)?.markFaulted(error); throw error; }
+  }
+  async attachTisTraceAsync(trace: S7CommPlusTraceReference, options?: S7CommPlusSubscriptionOptions | null, signal?: AbortSignal): Promise<S7CommPlusTisTraceSubscription> {
+    S7CommPlusClient.validateTraceReference(trace);
+    const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
+    return this.run('AttachTisTraceSubscription', async () => {
+      const current = await this.runOperationAttemptAsync('GetInstalledTraces', () => this.resolveCurrentTraceReference(trace, 'AttachTisTrace'), this.operationTimeout.getStore() ?? this.config.requestTimeout, signal);
+      const result = await this.runOperationAttemptAsync('AttachTisTraceSubscription', () => this.protocolSession.attachTisTraceSubscription(current.objectId, current.name), this.operationTimeout.getStore() ?? this.config.requestTimeout, signal);
+      this.throwIfError('AttachTisTraceSubscription', result.result);
+      const subscription = new S7CommPlusTisTraceSubscription(current);
+      subscription.start(() => this.runTisTraceSubscriptionLoopAsync(subscription, subscriptionOptions, result.subscriptionObjectId)); return subscription;
+    }, signal);
+  }
+  activateTraceAsync(trace: S7CommPlusTraceReference, signal?: AbortSignal): Promise<void> { return this.setTraceEnabledAsync('ActivateTrace', trace, true, signal); }
+  deactivateTraceAsync(trace: S7CommPlusTraceReference, signal?: AbortSignal): Promise<void> { return this.setTraceEnabledAsync('DeactivateTrace', trace, false, signal); }
+  async deleteTraceAsync(trace: S7CommPlusTraceReference, signal?: AbortSignal): Promise<void> {
+    S7CommPlusClient.validateTraceReference(trace);
+    await this.executeWriteOperationAsync('DeleteTrace', async () => {
+      const current = await this.resolveCurrentTraceReference(trace, 'DeleteTrace'); this.throwIfError('DeleteTrace', await this.protocolSession.deleteTisTraceJob(current.objectId));
+    }, signal);
+  }
+  private async setTraceEnabledAsync(operation: string, trace: S7CommPlusTraceReference, enabled: boolean, signal?: AbortSignal): Promise<void> {
+    S7CommPlusClient.validateTraceReference(trace);
+    await this.executeWriteOperationAsync(operation, async () => {
+      const current = await this.resolveCurrentTraceReference(trace, operation); this.throwIfError(operation, await this.protocolSession.setTisTraceJobEnabled(current.objectId, enabled));
+    }, signal);
+  }
+  private async resolveCurrentTraceReference(trace: S7CommPlusTraceReference, operation: string): Promise<S7CommPlusTraceReference> {
+    const result = await this.protocolSession.getInstalledTraces(false); this.throwIfError(operation, result.result);
+    const installed = S7CommPlusClient.resolveInstalledTrace(trace, result.traces);
+    if (!installed) throw Object.assign(new Error(`Trace '${trace.name}' is no longer installed on the PLC.`), { name: 'KeyNotFoundException' });
+    return installed.reference;
+  }
+  private static isConnectionLocalTraceReference(trace: S7CommPlusTraceReference): boolean { return trace.persistentId === `tis-object:${trace.objectId.toString(16).toUpperCase().padStart(8, '0')}`; }
+  private static validateTraceReference(trace: S7CommPlusTraceReference): void {
+    requireClrArgument(trace, 'trace'); if (trace.objectId === 0) throw Object.assign(new TypeError("Trace reference does not contain a PLC object ID for the current connection. (Parameter 'trace')"), { name: 'ArgumentException', paramName: 'trace' });
+  }
+  private static resolveInstalledTrace(reference: S7CommPlusTraceReference | null, traces: Iterable<S7CommPlusInstalledTrace> | null): S7CommPlusInstalledTrace | null {
+    if (!reference || !traces) return null;
+    const items = [...traces].filter(trace => trace != null), identity = items.find(trace => trace.reference.persistentId === reference.persistentId);
+    if (identity) return identity;
+    if (reference.creationTimestamp !== null) return items.find(trace => trace.reference.name === reference.name && trace.reference.creationTimestamp === reference.creationTimestamp) ?? null;
+    return this.isConnectionLocalTraceReference(reference) ? items.find(trace => trace.reference.objectId === reference.objectId && trace.reference.name === reference.name) ?? null : null;
   }
   async openBlockOnlineViewAsync(request: S7CommPlusTisWatchRequest, options?: S7CommPlusSubscriptionOptions, signal?: AbortSignal): Promise<S7CommPlusTisWatchSubscription> {
     requireClrArgument(request, 'request');
@@ -434,41 +508,64 @@ export class S7CommPlusClient extends EventEmitter {
   private async runTisTraceSubscriptionLoopAsync(subscription: S7CommPlusTisTraceSubscription,
     options: S7CommPlusSubscriptionOptions, objectId: number): Promise<void> {
     const operation = 'WaitForTisTraceNotifications';
-    const generation = this.sessionGeneration;
+    let generation = this.sessionGeneration;
     try {
       let consecutiveTimeouts = 0;
       while (!requireClrReference(subscription).isStopRequested) {
-        if (generation !== this.sessionGeneration || !this.isConnected)
-          throw this.createException(operation, S7Consts.errTCPNotConnected);
-        const timeout = requireClrReference(options).notificationTimeout + 1000;
-        const result = await this.runWithTimeoutAsync(operation,
-          () => this.operationTimeout.run(timeout, () => this.operationAttempt.run({ timeout: this.config.requestTimeout,
-            generation, expired: false }, () => this.run(operation, () => generation === this.sessionGeneration
-              ? this.protocolSession.waitForTisTraceNotifications(objectId, options.notificationTimeoutMilliseconds)
-              : Promise.resolve({ result: S7Consts.errTCPNotConnected, notifications: [] }), undefined, false))), timeout);
-        if (generation !== this.sessionGeneration)
-          throw this.createException(operation, S7Consts.errTCPNotConnected);
-        if (result.result === S7Consts.errCliJobTimeout || result.result === S7Consts.errTCPReceiveTimeout) {
-          consecutiveTimeouts++;
-          if (options.maxConsecutiveTimeoutsBeforeFault > 0 && consecutiveTimeouts >= options.maxConsecutiveTimeoutsBeforeFault)
-            throw this.createException(operation, result.result);
-          continue;
+        try {
+          if (generation !== this.sessionGeneration || !this.isConnected) throw this.createException(operation, S7Consts.errTCPNotConnected);
+          const timeout = requireClrReference(options).notificationTimeout + 1000;
+          const result = await this.runWithTimeoutAsync(operation,
+            () => this.operationTimeout.run(timeout, () => this.operationAttempt.run({ timeout: this.config.requestTimeout,
+              generation, expired: false }, () => this.run(operation, () => generation === this.sessionGeneration
+                ? this.protocolSession.waitForTisTraceNotifications(objectId, options.notificationTimeoutMilliseconds)
+                : Promise.resolve({ result: S7Consts.errTCPNotConnected, notifications: [] }), undefined, false))), timeout);
+          if (generation !== this.sessionGeneration) throw this.createException(operation, S7Consts.errTCPNotConnected);
+          if (result.result === S7Consts.errCliJobTimeout || result.result === S7Consts.errTCPReceiveTimeout) {
+            consecutiveTimeouts++;
+            if (options.maxConsecutiveTimeoutsBeforeFault > 0 && consecutiveTimeouts >= options.maxConsecutiveTimeoutsBeforeFault) throw this.createException(operation, result.result);
+            continue;
+          }
+          this.throwIfError(operation, result.result); consecutiveTimeouts = 0;
+          for (const notification of result.notifications ?? []) subscription.publish(notification);
+        } catch (error) {
+          if (!this.config.autoReconnect || !(error instanceof S7CommPlusException) || !error.isTransient || subscription.isStopRequested) throw error;
+          this.raiseCommunicationError(error); this.stateChanged('faulted', error);
+          objectId = await this.reattachTraceSubscriptionAsync(subscription); generation = this.sessionGeneration; consecutiveTimeouts = 0;
         }
-        this.throwIfError(operation, result.result);
-        consecutiveTimeouts = 0;
-        for (const notification of result.notifications ?? []) subscription.publish(notification);
       }
     } catch (error) {
+      if (subscription?.isStopRequested && error instanceof Error && error.name === 'AbortError') return;
       const wrapped = error instanceof S7CommPlusException ? error : new S7CommPlusConnectionException(operation, this.endpoint,
         S7Consts.errCliFunctionRefused, true, `Trace notification failed for PLC ${this.endpoint}.`, error as Error);
-      this.raiseCommunicationError(wrapped);
-      if (wrapped.isTransient) this.stateChanged('faulted', wrapped);
-      requireClrReference(subscription).markFaulted(wrapped);
-      throw wrapped;
+      this.raiseCommunicationError(wrapped); if (wrapped.isTransient) this.stateChanged('faulted', wrapped);
+      requireClrReference(subscription).markFaulted(wrapped); throw wrapped;
     } finally {
-      await this.tryDeleteSubscriptionAsync('DeleteTisTraceSubscription', subscription, options,
-        () => this.protocolSession.deleteTisTraceSubscription(objectId), generation);
+      await this.tryDeleteSubscriptionAsync('DeleteTisTraceSubscription', subscription, options, () => this.protocolSession.deleteTisTraceSubscription(objectId), generation);
     }
+  }
+  private async reattachTraceSubscriptionAsync(subscription: S7CommPlusTisTraceSubscription): Promise<number> {
+    let reconnectDelay = 1000, forceReconnect = true;
+    while (!subscription.isStopRequested) {
+      try {
+        return await this.run('ReattachTisTraceSubscription', async () => {
+          if (forceReconnect && this.protocolSession.isConnected) await this.reconnectCore(subscription.stopToken);
+          else await this.ensureConnectedCoreAsync(subscription.stopToken);
+          forceReconnect = false;
+          const result = await this.runOperationAttemptAsync('GetInstalledTraces', () => this.protocolSession.getInstalledTraces(false), this.config.requestTimeout, subscription.stopToken);
+          this.throwIfError('GetInstalledTraces', result.result);
+          const resolved = S7CommPlusClient.resolveInstalledTrace(subscription.traceReference, result.traces);
+          if (!resolved) throw this.createException('ReattachTisTraceSubscription', S7Consts.errCliItemNotAvailable);
+          const attached = await this.runOperationAttemptAsync('AttachTisTraceSubscription', () => this.protocolSession.attachTisTraceSubscription(resolved.reference.objectId, resolved.reference.name), this.config.requestTimeout, subscription.stopToken);
+          this.throwIfError('AttachTisTraceSubscription', attached.result); subscription.updateTraceReference(resolved.reference); return attached.subscriptionObjectId;
+        }, subscription.stopToken, false);
+      } catch (error) {
+        if (subscription.isStopRequested) break;
+        this.logClientMessage('warning', `Unable to reattach trace ${subscription.traceReference.persistentId} on ${this.endpoint}; retrying.`, error as Error);
+      }
+      await delay(reconnectDelay, undefined, { signal: subscription.stopToken }); reconnectDelay = Math.min(30000, reconnectDelay * 2);
+    }
+    throw new DOMException('Operation aborted', 'AbortError');
   }
   private async tryDeleteSubscriptionAsync(operation: string, subscription: S7CommPlusSubscription,
     options: S7CommPlusSubscriptionOptions, deleteSubscription: () => Promise<number>, generation = this.sessionGeneration): Promise<void> {
@@ -601,7 +698,7 @@ export class S7CommPlusClient extends EventEmitter {
   }
   private run<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal, requireConnection = true,
     onGateAcquired?: () => void, allowReconnect = false, requestTimeout = this.config.requestTimeout): Promise<T> {
-    const ownsOperationAttempts = ['CreateTagSubscription', 'CreateAlarmSubscription', 'CreateTisWatchSubscription', 'CreateTisTraceSubscription'].includes(operation);
+    const ownsOperationAttempts = ['CreateTagSubscription', 'CreateAlarmSubscription', 'CreateTisWatchSubscription', 'CreateTisTraceSubscription', 'AttachTisTraceSubscription', 'ReattachTisTraceSubscription'].includes(operation);
     // Ordinary calls check the client first; subscription creation and invalidation
     // encounter the disposed gate first. Retain its C# diagnostic name without a CLR dependency.
     if (operation !== 'disconnect') {

@@ -199,6 +199,7 @@ export class S7CommPlusProtocolBrowser {
     const type = object.vartypeList!.elements![index], offset = type.offsetInfoType!;
     info.accessSequence += '.' + type.lid.toString(16).toUpperCase();
     S7CommPlusProtocolSymbols.addSymbolCrcSegment(info, name, type);
+    S7CommPlusProtocolSymbols.accumulateTraceAddressMetadata(info, type);
     const aggregate = S7CommPlusProtocolSymbols.isAggregatePrimitiveArray(type, symbol.text);
     if (offset.is1Dim() && !aggregate) this.calcAccessSeqFor1DimArray(symbol, type, info);
     if (offset.isMDim() && !aggregate) this.calcAccessSeqForMDimArray(symbol, type, info);

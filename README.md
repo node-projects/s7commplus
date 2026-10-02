@@ -16,7 +16,7 @@ implemented natively. The two C# TLS backend identifiers map to one `node:tls`
 backend.
 
 Implementation and source review are complete within the documented native driver
-profile. Final validation passes all 770 Node tests and all 203 C# tests on each
+profile. Validation verifies all 783 Node tests and all 229 C# tests on each
 of .NET 8 and Framework 4.8, including the fresh C# oracle, source/generated-table
 and API checks, Framework encodings, and installed-package TypeScript/runtime
 checks. `parity.json` records full feature parity and the npm release guard passes.
@@ -27,7 +27,7 @@ TCP/COTP/TLS simulators and actual C# oracle comparisons. No npm package has bee
 published by this change; registry configuration is described below.
 
 The standalone source lives in [node-projects/s7commplus](https://github.com/node-projects/s7commplus).
-It is based on C# commit [`4675ebaf0f95027011716d09f64636831226deb9`](https://github.com/jogibear9988/S7CommPlusDriver/commit/4675ebaf0f95027011716d09f64636831226deb9).
+It is based on C# commit [`e1604c5fed4120c5ea68840088886bf3d6cd63a5`](https://github.com/jogibear9988/S7CommPlusDriver/commit/e1604c5fed4120c5ea68840088886bf3d6cd63a5).
 No uncommitted C# source patch is needed. Source provenance and update
 instructions are documented in [UPSTREAM.md](UPSTREAM.md).
 
@@ -249,3 +249,36 @@ C# release tag and require the retained C# fixes to have been committed there.
 Source changes require a reviewed baseline update; CI does not automatically
 accept drift. All alignment instructions, checks and npm publishing live here;
 the C# repository has no references or dependencies on this port.
+
+### Persistent raw TIS traces
+
+Sessions default to `S7CommPlusSessionRole.Hmi`. Set `sessionRole` to
+`S7CommPlusSessionRole.EngineeringSystem` to select the engineering role and
+its default `SIMATIC-ROOT-ES` TSAP. An explicit `remoteTsap` overrides the role's
+default; assigning `null` restores it. Authentication does not automatically
+change the configured role or TSAP after rejection.
+
+Use `getInstalledTracesAsync()` to discover installed traces and
+`getInstalledTraceAsync(reference)` to resolve a durable reference after object
+IDs change. `S7CommPlusTraceQueryOptions.includeResultData` opts into downloading
+large result buffers. Trace date/time fields use exact CLR ticks as `bigint`,
+like the driver's other date/time models.
+
+`openTisTraceAsync(request)` creates a persistent trace and requires writes to be
+enabled. `useContinuingJob` defaults to `true`; opting out sends the explicit
+continuing-job attribute. `attachTisTraceAsync(reference)` attaches notifications
+to an existing trace and is available on read-only clients. Stopping or disposing
+a subscription removes only its local PLC notification subscription. Its
+`traceReference` and `latestResult` remain readable afterwards; `latestResult`
+updates only for a completed measurement. Raw trace payloads are not interpreted.
+
+`activateTraceAsync(reference)`, `deactivateTraceAsync(reference)` and
+`deleteTraceAsync(reference)` require writes and resolve the reference again
+before changing the current PLC object. Automatic reconnect discovers and
+reattaches existing traces instead of recreating them. A durable reference never
+selects another trace just because its name was reused.
+
+Use `getStoredTraceMeasurementsAsync(includeResultData)` to discover raw
+memory-card measurements, and `deleteStoredTraceMeasurementAsync(objectId)` to
+remove one explicitly. Resolved tags expose optimized/nonoptimized byte and bit
+offsets through their trace address metadata properties.

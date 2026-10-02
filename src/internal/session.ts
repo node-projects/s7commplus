@@ -51,6 +51,12 @@ export interface IS7CommPlusSession {
   readonly lastTisWatchDiagnostic: string;
   readonly lastAlarmSubscriptionDiagnostic: string;
   deleteTisWatchSubscription: S7CommPlusTisWatchSubscriptionService['delete'];
+  attachTisTraceSubscription: S7CommPlusTisTraceSubscriptionService['attach'];
+  getInstalledTraces: S7CommPlusTisTraceSubscriptionService['getInstalledTraces'];
+  getStoredTraceMeasurements: S7CommPlusTisTraceSubscriptionService['getStoredMeasurements'];
+  setTisTraceJobEnabled: S7CommPlusTisTraceSubscriptionService['setEnabled'];
+  deleteTisTraceJob: S7CommPlusTisTraceSubscriptionService['deleteJob'];
+  deleteStoredTraceMeasurement: S7CommPlusTisTraceSubscriptionService['deleteStoredMeasurement'];
   createTisTraceSubscription: S7CommPlusTisTraceSubscriptionService['create'];
   waitForTisTraceNotifications: S7CommPlusTisTraceSubscriptionService['waitForNotifications'];
   readonly lastTisTraceDiagnostic: string;

@@ -1,9 +1,9 @@
 {
   "repository": "https://github.com/jogibear9988/S7CommPlusDriver",
-  "commit": "4675ebaf0f95027011716d09f64636831226deb9",
-  "commitDate": "2026-10-02T15:54:42+02:00",
-  "commitSubject": "fix: correct protocol value encoding and DATE_AND_TIME arrays",
+  "commit": "e1604c5fed4120c5ea68840088886bf3d6cd63a5",
+  "commitDate": "2026-10-02T16:08:12+02:00",
+  "commitSubject": "Merge origin/master: add trace lifecycle and HMI session defaults",
   "baseline": "csharp-baseline.json",
-  "baselineSha256": "c6d9da0b22606cfb2936a244225171614f4a6cc21dde0a3c9f5791108babf9dd",
+  "baselineSha256": "be11ebbb5f81f390197a2eb6246c21aaca67ffc1bb1c304332c112e4db8c0b09",
   "overlay": null
 }

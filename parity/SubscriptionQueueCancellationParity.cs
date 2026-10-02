@@ -13,7 +13,7 @@ internal static class SubscriptionQueueCancellationParity
             using var cancellation = new CancellationTokenSource();
             var session = new FakeS7CommPlusSession { ReadHandler = _ => {
                 entered.Set(); release.Wait(); return (0, new List<object> { new ValueInt(42) }, new List<ulong> { 0 }); } };
-            var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "plc", Port = 12345 }, () => session);
+            var client = new S7CommPlusClient(new S7CommPlusClientOptions { WriteEnabled = true, AutoReconnect = false, Address = "plc", Port = 12345 }, () => session);
             client.ConnectAsync().GetAwaiter().GetResult();
             var events = new List<string>();
             client.CommunicationError += (_, _) => events.Add("error");

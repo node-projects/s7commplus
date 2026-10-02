@@ -3,17 +3,17 @@
 This native TypeScript driver is based on the following committed C# source:
 
 - Repository: https://github.com/jogibear9988/S7CommPlusDriver
-- Commit: [`4675ebaf0f95027011716d09f64636831226deb9`](https://github.com/jogibear9988/S7CommPlusDriver/commit/4675ebaf0f95027011716d09f64636831226deb9)
-- Commit date: October 2, 2026, 15:54:42 +02:00
-- Subject: `fix: correct protocol value encoding and DATE_AND_TIME arrays`
+- Commit: [`e1604c5fed4120c5ea68840088886bf3d6cd63a5`](https://github.com/jogibear9988/S7CommPlusDriver/commit/e1604c5fed4120c5ea68840088886bf3d6cd63a5)
+- Commit date: October 2, 2026, 16:08:12 +02:00
+- Subject: `Merge origin/master: add trace lifecycle and HMI session defaults`
 
-The commit includes the value-serialization, DATE_AND_TIME array and streamed
-response metadata fixes, plus their regression tests and client behavior tests.
+The merge incorporates upstream master `150a13b`, including persistent trace
+lifecycle support (`8e0f640`) and explicit HMI/engineering roles (`91345d6`), while
+retaining the local value-serialization and DATE_AND_TIME regression fixes.
+The native implementation and matching behavior comparisons are reviewed.
 [csharp-source.json](csharp-source.json) records this exact commit with
 `overlay: null`; no working-tree patch is required.
 [csharp-baseline.json](csharp-baseline.json) records hashes of the reviewed source.
-The baseline did not change when the fixes were committed because the source
-contents are the same as the already-reviewed implementation.
 
 This reference does not automatically advance when the C# checkout changes.
 Later upstream commits and merges require a native implementation review and
@@ -31,7 +31,7 @@ check out the recorded commit:
 
 ```sh
 git clone https://github.com/jogibear9988/S7CommPlusDriver.git ../s7commplus-csharp
-git -C ../s7commplus-csharp checkout --detach 4675ebaf0f95027011716d09f64636831226deb9
+git -C ../s7commplus-csharp checkout --detach e1604c5fed4120c5ea68840088886bf3d6cd63a5
 ```
 
 The new commit must be pushed to the C# remote before a fresh remote clone or

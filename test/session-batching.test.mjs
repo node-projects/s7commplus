@@ -25,7 +25,7 @@ test('protected V2 requests promote to V3 and oversized sends return the actual 
       const result = waiting ? await session.sendFunctionAndWait(request) : await session.sendFunction(request);
       assert.equal(result, vector.result); assert.equal(session.lastError, vector.lastError);
       assert.equal(request.protocolVersion, 3); assert.equal(session.hasExpectedResponse, false);
-      assert.match(session.lastErrorDetail, /single-frame payload limit/);
+      if (vector.result === S7Consts.errS7CommPlusLegacyRequestTooLarge) assert.match(session.lastErrorDetail, /single-frame payload limit/);
     } finally { session.closeTransport(); }
   }
 });

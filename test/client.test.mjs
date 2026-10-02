@@ -236,8 +236,9 @@ async function fakePlc(t, behavior = {}) {
         response(version, fn, seq, body.vlq(seq + readIntegrity + (behavior.badAuthIntegrity ? 1 : 0)).build());
       } else if (fn === F.SetVariable) {
         writeIntegrity++; const setObjectId = r.u32(); r.count(); const attribute = r.count(), received = decodeValue(r);
-        if (behavior.trace && [Ids.TisSubscriptionRef_IncrementNotificationCredit, Ids.SubscriptionDisabled].includes(attribute)) {
-          assert.equal(transportFlags, 0x74); return;
+        if (behavior.trace && [Ids.TisSubscriptionRef_IncrementNotificationCredit, Ids.SubscriptionDisabled, Ids.AbstractTisJob_TisJobEnabledConf].includes(attribute)) {
+          if (behavior.watch) { assert.equal(transportFlags, 0x74); return; }
+          assert.equal(transportFlags, 0x34); response(version, fn, seq, new Writer().vlq(0).vlq(seq + writeIntegrity).build()); return;
         }
         if (behavior.cpuControl && attribute === Ids.CPUexecUnit_operatingStateReq) {
           assert.equal(setObjectId, Ids.NativeObjects_theCPUexecUnit_Rid);
@@ -637,8 +638,8 @@ test('CPU start and stop use acknowledged native writes and honor write opt-in',
   await assert.rejects(disabled.stopCpuAsync(), { name: 'S7CommPlusWriteDisabledException' });
   assert.deepEqual(states, [1, 3]);
 });
-test('native trace client creates, receives blob notifications and deletes its job over TLS', { timeout: 5000 }, async t => {
-  const { client } = await fakePlc(t, { trace: true, clientOptions: { requestTimeout: 2000 } }); await client.connect();
+test('native trace client creates, receives blob notifications and detaches over TLS', { timeout: 5000 }, async t => {
+  const { client } = await fakePlc(t, { trace: true, clientOptions: { enableWrites: true, requestTimeout: 2000 } }); await client.connect();
   const request = Object.assign(new S7CommPlusTisTraceRequest(), { requestBlob: Buffer.from([1]), triggerBlob: Buffer.from([2]), interpretationBlob: Buffer.from([3]) });
   const options = Object.assign(new S7CommPlusSubscriptionOptions(), { notificationTimeout: 1000 });
   const subscription = await client.openTisTraceAsync(request, options);
@@ -649,7 +650,7 @@ test('native trace client creates, receives blob notifications and deletes its j
   await client.disconnect();
 });
 test('native block online view decodes watch values and retains a private result model', { timeout: 5000 }, async t => {
-  const { client } = await fakePlc(t, { trace: true, clientOptions: { requestTimeout: 2000 } }); await client.connect();
+  const { client } = await fakePlc(t, { trace: true, watch: true, clientOptions: { requestTimeout: 2000 } }); await client.connect();
   const request = Object.assign(new S7CommPlusTisWatchRequest(), { requestBlob: Buffer.from([1]), triggerBlob: Buffer.from([2]) });
   const point = Object.assign(new S7CommPlusTisWatchPointModel(), { networkId: 'network', uid: 'point', rloOffset: -1 });
   point.values.push(Object.assign(new S7CommPlusTisValueModel(), { valueOffset: 0, byteLength: 2, dataType: 'UInt', uid: 'value' }));
