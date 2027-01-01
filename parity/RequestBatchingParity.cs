@@ -18,7 +18,7 @@ internal static class RequestBatchingParity
             var addresses = addressStrings.Select(text => new ItemAddress(text)).ToArray();
             var values = Enumerable.Range(0, addresses.Length)
                 .Select(i => (PValue)new ValueBlob(0, Enumerable.Range(0, size).Select(n => (byte)(n + i)).ToArray())).ToArray();
-            var arguments = new object[] { addresses, values, startIndex, maxItems, payloadLimit, 0 };
+            var arguments = new object[] { addresses, values, startIndex, maxItems, payloadLimit, 0, false };
             var request = (SetMultiVariablesRequest)create.Invoke(null, arguments)!;
             var serializedLength = (long)length.Invoke(null, new object[] { request })!;
             using var stream = new MemoryStream(); request.Serialize(stream);
@@ -38,6 +38,15 @@ internal static class RequestBatchingParity
             yield return new { kind = "readRequestBatchLength", addresses = addressStrings, withIntegrity = integrity,
                 serializedLength, sessionId = request.SessionId, sequence = request.SequenceNumber, integrity = request.IntegrityId,
                 hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant() };
+        }
+        foreach (var count in new[] { 1, 128, 8192 })
+        foreach (var plaintext in new[] { true, false })
+        {
+            const string address = "8A0E0001.1.7F.80.FFFFFFFF";
+            var addresses = Enumerable.Repeat(new ItemAddress(address), count).ToArray();
+            var request = S7CommPlusProtocolSession.CreateReadRequestBatch(addresses, 0, count, out var itemCount, plaintext);
+            yield return new { kind = "logicalReadBatch", count, plaintext, address, itemCount,
+                serializedLength = (long)length.Invoke(null, new object[] { request })! };
         }
         foreach (var tpduSize in new[] { 0, 128, 256, 1024 })
         foreach (var legacy in new[] { false, true })

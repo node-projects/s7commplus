@@ -136,7 +136,7 @@ internal static class LegitimationChallengeParity
             string errorType = null, message = null; int? result = null;
             try {
                 var method = sessionType.GetMethod(path is "firmware" or "protection" ? "legitimate" : path == "modern" ? "legitimateNew" : "legitimateLegacy", flags);
-                var arguments = path is "firmware" or "protection" ? new object[] { version, "password", "operator" }
+                var arguments = path is "firmware" or "protection" ? new object[] { version, "password", "operator", false }
                     : path == "modern" ? new object[] { "password", "operator" } : new object[] { "password" };
                 result = (int)method.Invoke(session, arguments);
             } catch (TargetInvocationException error) { errorType = error.InnerException.GetType().Name; message = error.InnerException.Message; }

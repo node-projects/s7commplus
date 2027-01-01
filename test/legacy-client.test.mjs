@@ -25,7 +25,8 @@ for (const scenario of ['legacy', 'onDemand', 'auto', 'roleRetry', 'keyRetry', '
     let buffer = Buffer.alloc(0), cotp = false;
     const decoder = new FrameDecoder();
     const send = (version, fn, seq, body, code = 0n) => {
-      const payload = new Writer().u8(0x32).u16(0).u16(fn).u16(0).u16(seq).u8(0x34).vlq(code, 64).bytes(body).build();
+      const flags = fn === F.CreateObject ? 0x36 : 0x34;
+      const payload = new Writer().u8(0x32).u16(0).u16(fn).u16(0).u16(seq).u8(flags).vlq(code, 64).bytes(body).build();
       for (const frame of frames(payload, version, 987, currentKey)) socket.write(new Writer().u8(3).u8(0).u16(7 + frame.length).u8(2).u8(0xf0).u8(0x80).bytes(frame).build());
     };
     socket.on('data', bytes => { try {

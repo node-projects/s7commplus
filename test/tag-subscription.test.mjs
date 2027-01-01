@@ -55,7 +55,8 @@ test('tag subscription dispatches values/errors, renews credits through wrap and
 });
 test('PLC create rejection stays local and unlimited subscriptions honor disabled renewal', async () => {
   const rejected = fixture(1);
-  assert.deepEqual(await rejected.service.create([], 1000), { result: 0x200000, subscriptionObjectId: 0 });
+  assert.deepEqual(await rejected.service.create([], 1000), { result: 0x200000, subscriptionObjectId: 0,
+    diagnostic: 'PLC rejected a subscription with 0 native items. CreateObject return value 0x0000000000000001.' });
   const f = fixture(); await f.service.create([], 1000, -1);
   const n = new Notification(2); f.notifications.push({ result: 0, notification: n });
   assert.equal((await f.service.waitForNotifications(77, 100, 0)).result, 0); assert.deepEqual(f.credits, []);

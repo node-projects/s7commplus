@@ -28,12 +28,11 @@ internal static class NotificationDecodeDispatchParity
             type.GetField("m_SessionId2", fields).SetValue(session, 43u);
             var key = new byte[32]; type.GetField("omsSecret", fields).SetValue(session, key);
             var original = new MemoryStream(new byte[] { 0xa5 }); type.GetField("m_ReceivedPDU", fields).SetValue(session, original);
-            var channel = type.GetField("m_ReceivedPDUs", fields).GetValue(session);
-            var writer = channel.GetType().GetProperty("Writer").GetValue(channel);
+            var queue = type.GetField("m_ReceivedPDUs", fields).GetValue(session);
             var entryType = type.GetNestedType("ReceivedS7PlusPdu", BindingFlags.NonPublic);
             var pdu = new MemoryStream(Convert.FromHexString(hex));
             var entry = Activator.CreateInstance(entryType, new object[] { pdu, 0 });
-            writer.GetType().GetMethod("TryWrite").Invoke(writer, new[] { entry });
+            queue.GetType().GetMethod("TryWrite", fields).Invoke(queue, new[] { entry });
             int? result = null; string errorType = null, message = null;
             var request = new GetVariableRequest(2) { SequenceNumber = 7 };
             var method = mode == "notification" ? "WaitForNotification" : mode == "expected" ? "WaitForExpectedResponse" : "SendS7plusFunctionObjectAndWait";

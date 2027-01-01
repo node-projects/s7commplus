@@ -49,7 +49,7 @@ test('unexpected connector and callback exceptions escape without fallback or st
     connectTimeout: 1000 }, options, undefined, () => { throw callback; }), error => error === callback);
   assert.equal(legacy, 0);
   // Invalid security modes return before unrelated option getters are consumed.
-  options.securityMode = 3; options.connectTimeout = Infinity;
+  options.securityMode = 4; options.connectTimeout = Infinity;
   assert.equal(await session.connect(options), S7Consts.errCliInvalidParams);
   assert.equal(await session.connect(null), S7Consts.errCliInvalidParams);
   options.connectTimeout = 1000; options.securityMode = S7CommPlusSecurityMode.LegacyChallenge;

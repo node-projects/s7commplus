@@ -1,7 +1,8 @@
 // Port of Services/S7CommPlusMetadataService.cs. LGPL-3.0-or-later.
 import { requireClrArgument, requireClrReference } from '../internal/clr-reference.js';
 import { emptyByteArray } from '../internal/empty-byte-array.js';
-import { readClrListElement } from '../internal/clr-array.js';
+import { createHash } from 'node:crypto';
+import { Writer } from '../binary.js';
 import { Ids } from '../constants.js';
 import { S7CommPlusSymbolCommentParser } from '../internal/symbol-comment-parser.js';
 import type { S7CommPlusSymbolCommentCatalog } from '../symbol-comment-catalog.js';
@@ -17,7 +18,7 @@ import { decodeText } from '../internal/text-encoding.js';
 import { S7CommPlusCpuInfo, S7CommPlusVersion } from '../cpu-info.js';
 import { S7CommPlusBlockInfo, S7CommPlusBlockType, S7CommPlusProgrammingLanguage, S7CommPlusBinaryArtifactType } from '../metadata-types.js';
 import { S7CommPlusClientBlockContent } from '../block-content.js';
-import { parseXml } from '../internal/xml-tree.js';
+import { descendants, parseXml } from '../internal/xml-tree.js';
 import { isNullOrWhiteSpace, ordinalIgnoreCaseKey, trimStartClr, tryParseInvariantUInt32 } from '../internal/string-compatibility.js';
 import { PlcStructureXmlParser } from '../internal/plc-structure-xml-parser.js';
 import { S7CommPlusCpuCultureInfo } from '../cpu-culture-info.js';
@@ -27,6 +28,34 @@ import { S7Consts } from '../net/errors.js';
 import { S7CommPlusCpuState, S7CommPlusCpuOperatingState, S7CommPlusCpuCycleTime, S7CommPlusCpuMemoryArea, S7CommPlusCpuMemoryUsage } from '../cpu-state.js';
 
 export class S7CommPlusMetadataService {
+  private readonly failsafeCompliance = new Map<number, boolean>();
+  private readonly engineeringVersions = new Map<number, string>();
+  private readonly blockClasses = new Map<number, number>();
+  private readonly blockHeaders = new Map<number, PObject>();
+  private structureFingerprint: Buffer | null = null;
+  private structureHash: string | null = null;
+  private static readonly stampAttributes = [Ids.Block_RuntimeModified, Ids.Block_CRC, Ids.Block_FunctionalSignature,
+    Ids.FunctionalObject_ParameterModified, Ids.FunctionalObject_InterfaceSignature];
+  static readonly blockContentAttributes = [Ids.ObjectVariableTypeName, Ids.Block_BlockLanguage, Ids.Block_RuntimeModified, Ids.Block_CRC,
+    Ids.Block_FunctionalSignature, Ids.ASObjectES_Comment, Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription,
+    Ids.Block_BodyDescription, Ids.FunctionalObject_Code, Ids.FunctionalObject_ParameterModified, Ids.FunctionalObject_InterfaceSignature,
+    Ids.FunctionalObject_NetworkComments, Ids.FunctionalObject_NetworkTitles, Ids.FunctionalObject_DebugInfo,
+    Ids.FunctionalObject_extRefData, Ids.FunctionalObject_intRefData] as const;
+  tryGetBlockClass(relationId: number) { return this.blockClasses.get(relationId) ?? null; }
+  getBlockHeader(relationId: number) { return this.blockHeaders.get(relationId) ?? null; }
+  static blockChangeStamp(block: PObject): string | null {
+    const number = (id: number) => this.tryGetUInt64(block.attributes.get(id) as PValue ?? null) ?? 0n;
+    const db = block.classId === Ids.DB_Class_Rid || block.classId === Ids.TechnologyObjectDB_Class_Rid;
+    if (number(Ids.Block_RuntimeModified) <= 0n || (!db && number(Ids.FunctionalObject_ParameterModified) <= 0n)) return null;
+    // Keep raw timestamps. Converting to a Date would discard low-order bits.
+    const bytes = new Writer();
+    for (const id of this.stampAttributes) {
+      const value = block.attributes.get(id) as PValue | undefined;
+      if (value === undefined) bytes.u8(0);
+      else { bytes.u8(1); value.serialize(bytes); }
+    }
+    return bytes.build().toString('base64');
+  }
   async getSymbolComments(relationId: number): Promise<{ result: number; comments: S7CommPlusSymbolCommentCatalog | null }> {
     let name: string | null = '', lineCommentsXml = '', interfaceDescriptionXml = '';
     const request = new ExploreRequest(2);
@@ -62,26 +91,72 @@ export class S7CommPlusMetadataService {
     return { result: S7Consts.errIsoInvalidPDU, cultureInfo: null };
   }
   async getPlcStructureXml() {
-    let plcStructure = PlcStructureXmlParser.createSnapshot('');
+    this.structureFingerprint = null;
+    const { result, blob } = await this.readStructureBlob();
+    return { result, plcStructure: result === 0 ? this.parseStructure(blob!) : PlcStructureXmlParser.createSnapshot('') };
+  }
+  async getPlcStructureHash() {
+    const { result, blob } = await this.readStructureBlob();
+    return { result, hash: result === 0 ? this.resolveStructureHash(blob!) : null };
+  }
+  resolveStructureHash(blob: Buffer) {
+    // Always read the CPU. Identical compressed payloads need only one XML parse.
+    const fingerprint = createHash('sha256').update(blob).digest();
+    if (!this.structureFingerprint?.equals(fingerprint)) {
+      this.structureHash = this.parseStructure(blob).programChangeMarker.structureHash;
+      this.structureFingerprint = fingerprint;
+    }
+    return this.structureHash;
+  }
+  private async readStructureBlob() {
     const request = new ExploreRequest(2);
     request.exploreId = (Ids.Constants | 0xffff) >>> 0; request.exploreRequestId = Ids.None;
     request.exploreChildsRecursive = 1; request.exploreParents = 1; request.addressList.push(Ids.ConstantsGlobal_Symbolics);
     const { result, response } = await this.requests.sendExplore(request);
-    if (result !== 0) return { result, plcStructure };
-    const first = response?.objects == null ? undefined : readClrListElement(response.objects, 0);
-    const firstChild = (parent: PObject | null | undefined): PObject | undefined => {
-      const children = parent?.objects;
-      if (children == null) return undefined;
-      const entry = children.values().next();
-      if (entry.done) throw Object.assign(new Error('Sequence contains no elements'), { name: 'InvalidOperationException' });
-      return entry.value;
-    };
-    const child = firstChild(first), grandchild = firstChild(child);
-    const attr = grandchild?.attributes == null ? undefined : grandchild.getAttribute(Ids.ConstantsGlobal_Symbolics);
-    if (attr instanceof ValueBlob) plcStructure = PlcStructureXmlParser.createSnapshot(new BlobDecompressor().decompress(attr.getValue(), 0));
-    return { result: 0, plcStructure };
+    if (result !== 0) return { result, blob: null };
+    const object = S7CommPlusMetadataService.findObject(response?.objects ?? null,
+      obj => requireClrReference(requireClrReference(obj).attributes).get(Ids.ConstantsGlobal_Symbolics) instanceof ValueBlob);
+    if (!object) return { result: S7Consts.errS7CommPlusMetadataUnavailable, blob: null };
+    return { result: 0, blob: (object.getAttribute(Ids.ConstantsGlobal_Symbolics) as ValueBlob).getValue() };
+  }
+  private parseStructure(blob: Buffer) {
+    const xml = new BlobDecompressor().decompress(blob, 0);
+    const document = parseXml(xml, { preserveWhitespace: false });
+    const snapshot = PlcStructureXmlParser.createSnapshot(xml, document);
+    this.failsafeCompliance.clear();
+    this.engineeringVersions.clear();
+    for (const entity of descendants(document)) {
+      if (entity.uri !== '' || entity.local !== 'Entity') continue;
+      const id = tryParseInvariantUInt32(entity.attributes.get('Rid'));
+      const header = entity.children.find(child => child.uri === '' && child.local === 'Header');
+      if (id === null || !header) continue;
+      const version = header.attributes.get('Compatibility');
+      if (version) this.engineeringVersions.set(id, version);
+      for (const item of descendants(entity)) {
+        if (item.uri !== '' || item.local !== 'FailsafeFingerprint' || item.attributes.get('Id') !== 'FCompliant') continue;
+        const value = item.attributes.get('Data')?.trim().toLowerCase();
+        if (value === 'true' || value === 'false') this.failsafeCompliance.set(id, value === 'true');
+        break;
+      }
+      if (header.attributes.get('Type') === 'UDT') {
+        this.blockClasses.set(id, Ids.UDT_Class_Rid);
+        const block = new PObject(id, Ids.UDT_Class_Rid, 0);
+        block.attributes.set(Ids.ObjectVariableTypeName, new Values.ValueWString(header.attributes.get('Name') ?? null));
+        block.attributes.set(Ids.Block_BlockLanguage, new Values.ValueUInt(0));
+        this.blockHeaders.set(id, block);
+      }
+    }
+    return snapshot;
   }
   async getBlockContent(relid: number): Promise<{ result: number; blockContent: S7CommPlusClientBlockContent | null }> {
+    const request = new ExploreRequest(2);
+    request.exploreId = relid; request.exploreRequestId = Ids.None; request.exploreChildsRecursive = 1; request.exploreParents = 0;
+    request.addressList.push(...S7CommPlusMetadataService.blockContentAttributes);
+    const { result, response } = await this.requests.sendExplore(request);
+    if (result !== 0) return { result, blockContent: null };
+    return this.parseBlockContent(relid, response!.objects!);
+  }
+  parseBlockContent(relid: number, objects: Iterable<PObject>) {
     let xmlLineComment = '', interfaceDescription = '';
     let xmlComments: Map<number, string | null> | null = new Map();
     let blockBody: (string | null)[] = [], functionalObjectCode = '', functionalObjectDebugInfo = '';
@@ -90,15 +165,6 @@ export class S7CommPlusMetadataService {
     const binaryArtifacts = new Map<number, Buffer>(), onlineMetadata = new Map<number, string>();
     let networkComments = new Map<number, string | null>(), networkTitles = new Map<number, string | null>();
     let blockName: string | null = null, lang = S7CommPlusProgrammingLanguage.Undef, blockType = S7CommPlusBlockType.Unknown;
-    const request = new ExploreRequest(2);
-    request.exploreId = relid; request.exploreRequestId = Ids.None; request.exploreChildsRecursive = 1; request.exploreParents = 0;
-    request.addressList.push(Ids.ObjectVariableTypeName, Ids.Block_BlockLanguage, Ids.Block_RuntimeModified, Ids.Block_CRC,
-      Ids.Block_FunctionalSignature, Ids.ASObjectES_Comment, Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription,
-      Ids.Block_BodyDescription, Ids.FunctionalObject_Code, Ids.FunctionalObject_ParameterModified, Ids.FunctionalObject_InterfaceSignature,
-      Ids.FunctionalObject_NetworkComments, Ids.FunctionalObject_NetworkTitles, Ids.FunctionalObject_DebugInfo,
-      Ids.FunctionalObject_extRefData, Ids.FunctionalObject_intRefData);
-    const { result, response } = await this.requests.sendExplore(request);
-    if (result !== 0) return { result, blockContent: null };
     const cast = <T extends PValue>(value: unknown, type: abstract new (...args: any[]) => T): T => {
       requireClrReference(value);
       if (!(value instanceof type)) throw Object.assign(new TypeError(
@@ -106,7 +172,7 @@ export class S7CommPlusMetadataService {
         { name: 'InvalidCastException' });
       return value;
     };
-    for (const obj of response!.objects!) {
+    for (const obj of objects) {
       blockType = S7CommPlusMetadataService.getBlockTypeFromClassId(obj.classId);
       for (const [id, raw] of obj.attributes) {
         const value = raw as PValue;
@@ -157,7 +223,10 @@ export class S7CommPlusMetadataService {
     return { result: 0, blockContent: new S7CommPlusClientBlockContent(relid, blockName, lang, relid & 65535, blockType,
       xmlLineComment, xmlComments, interfaceDescription, blockBody, functionalObjectCode, functionalObjectDebugInfo,
       internalReferences, externalReferences, functionalObjectCodeBytes, codeModifiedTimestampBytes, binaryArtifacts,
-      onlineMetadata, networkComments, networkTitles) };
+      onlineMetadata, networkComments, networkTitles).clone({
+        isFailsafeCompliant: this.failsafeCompliance.get(relid) ?? null,
+        engineeringVersion: this.engineeringVersions.get(relid) ?? null,
+      }) };
   }
   private static readSparseStrings(value: PValue): Map<number, string | null> {
     const result = new Map<number, string | null>();
@@ -227,12 +296,13 @@ export class S7CommPlusMetadataService {
     }
     return '';
   }
-  async browseBlocks(): Promise<{ result: number; exploreData: S7CommPlusBlockInfo[] }> {
+  async browseBlocks(stamps: Map<number, string> | null = null): Promise<{ result: number; exploreData: S7CommPlusBlockInfo[] }> {
     const exploreData: S7CommPlusBlockInfo[] = [];
     const request = new ExploreRequest(2);
     request.exploreId = Ids.NativeObjects_thePLCProgram_Rid; request.exploreRequestId = Ids.None;
     request.exploreChildsRecursive = 1; request.exploreParents = 0;
     request.addressList.push(Ids.ObjectVariableTypeName, Ids.Block_BlockNumber, Ids.Block_BlockLanguage);
+    if (stamps) request.addressList.push(...S7CommPlusMetadataService.stampAttributes);
     const { result, response } = await this.requests.sendExplore(request);
     if (result !== 0) return { result, exploreData };
     const program = response!.objects!.find(object => object.classId === Ids.PLCProgram_Class_Rid);
@@ -240,19 +310,25 @@ export class S7CommPlusMetadataService {
     for (const object of program.getObjects()) {
       const id = object.classId;
       if (!(id === Ids.DB_Class_Rid || id === Ids.FB_Class_Rid || id === Ids.FC_Class_Rid || id === Ids.OB_Class_Rid ||
-        id === 2637 || (id >= 2639 && id <= 2658) || id === 8440)) continue;
-      const name = object.getAttribute(Ids.ObjectVariableTypeName), language = object.getAttribute(Ids.Block_BlockLanguage);
-      if (!(name instanceof Values.ValueWString) || !(language instanceof Values.ValueUInt)) throw new TypeError('Invalid block metadata attribute type');
+        id === Ids.TechnologyObjectDB_Class_Rid || id === Ids.UDT_Class_Rid || id === 2637 || (id >= 2639 && id <= 2658) || id === 8440)) continue;
+      this.blockClasses.set(object.relationId, id);
+      this.blockHeaders.set(object.relationId, object);
+      const name = object.getAttribute(Ids.ObjectVariableTypeName), language = object.attributes.get(Ids.Block_BlockLanguage);
+      if (!(name instanceof Values.ValueWString)) throw new TypeError('Invalid block metadata attribute type');
       const data = new S7CommPlusBlockInfo();
       data.relationId = object.relationId; data.name = name.getValue(); data.number = object.relationId & 65535;
-      data.type = S7CommPlusMetadataService.getBlockTypeFromClassId(id); data.language = language.getValue();
+      data.type = S7CommPlusMetadataService.getBlockTypeFromClassId(id); data.language = language instanceof Values.ValueUInt ? language.getValue() : 0;
+      if (stamps) {
+        const stamp = S7CommPlusMetadataService.blockChangeStamp(object);
+        if (stamp !== null) stamps.set(object.relationId, stamp);
+      }
       exploreData.push(data);
     }
     return { result: 0, exploreData };
   }
-  private static getBlockTypeFromClassId(classId: number): S7CommPlusBlockType {
+  static getBlockTypeFromClassId(classId: number): S7CommPlusBlockType {
     switch (classId) {
-      case Ids.DB_Class_Rid: return S7CommPlusBlockType.DB;
+      case Ids.DB_Class_Rid: case Ids.TechnologyObjectDB_Class_Rid: return S7CommPlusBlockType.DB;
       case Ids.FB_Class_Rid: return S7CommPlusBlockType.FB;
       case Ids.FC_Class_Rid: return S7CommPlusBlockType.FC;
       case Ids.UDT_Class_Rid: return S7CommPlusBlockType.UDT;
@@ -266,46 +342,29 @@ export class S7CommPlusMetadataService {
   }
   runGetVarSubstreamedRequest(objectId: number, address: number) { return this.requests.getVarSubstreamed(objectId, address); }
   async getCpuInfo(): Promise<{ result: number; cpuInfo: S7CommPlusCpuInfo | null }> {
-    const fail = (name: string, message: string, typeError = false): never => {
-      const error = typeError ? new TypeError(message) : new RangeError(message);
-      error.name = name; throw error;
-    };
-    const cast = <T extends PValue>(value: PValue | null, type: abstract new (...args: any[]) => T): T => {
-      if (value === null) return fail('NullReferenceException', 'Object reference not set to an instance of an object.', true);
-      if (!(value instanceof type)) return fail('InvalidCastException',
-        `Unable to cast object of type 'S7CommPlusDriver.${value.constructor.name}' to type 'S7CommPlusDriver.${type.name}'.`, true);
-      return value;
-    };
-    const at = (bytes: readonly number[] | Uint8Array, index: number): number => {
-      if (index >= bytes.length) return fail('IndexOutOfRangeException', 'Index was outside the bounds of the array.');
-      return bytes[index];
-    };
-    const ascii = (bytes: Buffer, index: number, count: number): string => {
-      if (index > bytes.length - count) throw Object.assign(
-        new RangeError("Index and count must refer to a location within the buffer. (Parameter 'bytes')"),
-        { name: 'ArgumentOutOfRangeException', paramName: 'bytes' });
-      return decodeText(bytes.subarray(index, index + count), 'ascii');
-    };
-    let reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theASRoot_Rid, 2459);
+    // Firmware 2.x can reset the socket on ASRoot or ReleaseMngmtRoot reads.
+    let reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theCPUProxy_Rid, 3753);
     if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
-    const versions = requireClrReference(Values.ValueUSIntArray.prototype.getValue.call(cast(reply.value, Values.ValueUSIntArray)));
-    const version1 = new S7CommPlusVersion(at(versions, 0), at(versions, 1), at(versions, 2), at(versions, 3));
-    const version2 = new S7CommPlusVersion(at(versions, 4), at(versions, 5), at(versions, 6), at(versions, 7));
-    reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theCPUCommon_Rid, 233);
-    if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
-    const cpuName = Values.ValueWString.prototype.getValue.call(cast(reply.value, Values.ValueWString));
-    reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theCPUProxy_Rid, 3753);
-    if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
-    const data = ValueBlob.prototype.getValue.call(cast(reply.value, ValueBlob));
-    const mlfb = ascii(data, 8, 19), serial = ascii(data, 28, 16);
-    at(data, 46); // C# also reads the hardware byte, though it is not in CpuInfo.
-    const firmware = new S7CommPlusVersion(at(data, 47), at(data, 48), at(data, 49), at(data, 50));
-    reply = await this.runGetVarSubstreamedRequest(Ids.ReleaseMngmtRoot_Rid, 8342);
-    if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
+    const data = reply.value instanceof ValueBlob ? reply.value.getValue() : null;
+    if (!data || data.length < 51) return { result: S7Consts.errIsoInvalidPDU8, cpuInfo: null };
     const cpuInfo = new S7CommPlusCpuInfo();
-    cpuInfo.plcName = cpuName; cpuInfo.projectName = S7CommPlusMetadataService.getOptionalCpuProjectName(reply.value);
-    cpuInfo.versionTia = version1; cpuInfo.version2 = version2;
-    cpuInfo.cpuMlfb = mlfb; cpuInfo.cpuSerial = serial; cpuInfo.cpuFirmware = firmware;
+    cpuInfo.cpuMlfb = decodeText(data.subarray(8, 27), 'ascii').replace(/[\0 ]+$/, '');
+    cpuInfo.cpuSerial = decodeText(data.subarray(28, 44), 'ascii').replace(/[\0 ]+$/, '');
+    cpuInfo.cpuFirmware = new S7CommPlusVersion(data[47], data[48], data[49], data[50]);
+    reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theCPUCommon_Rid, 233);
+    if (reply.result === 0 && reply.value instanceof Values.ValueWString) cpuInfo.plcName = reply.value.getValue();
+    else if (!this.session.isPlaintextSession) return { result: reply.result || S7Consts.errIsoInvalidPDU8, cpuInfo: null };
+    if (!this.session.isPlaintextSession) {
+      reply = await this.runGetVarSubstreamedRequest(Ids.NativeObjects_theASRoot_Rid, 2459);
+      if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
+      const versions = reply.value instanceof Values.ValueUSIntArray ? reply.value.getValue() : null;
+      if (!versions || versions.length < 8) return { result: S7Consts.errIsoInvalidPDU8, cpuInfo: null };
+      cpuInfo.versionTia = new S7CommPlusVersion(versions[0], versions[1], versions[2], versions[3]);
+      cpuInfo.version2 = new S7CommPlusVersion(versions[4], versions[5], versions[6], versions[7]);
+      reply = await this.runGetVarSubstreamedRequest(Ids.ReleaseMngmtRoot_Rid, 8342);
+      if (reply.result !== 0) return { result: reply.result, cpuInfo: null };
+      cpuInfo.projectName = S7CommPlusMetadataService.getOptionalCpuProjectName(reply.value);
+    }
     return { result: 0, cpuInfo };
   }
   static getOptionalCpuProjectName(value: PValue | null): string | null {

@@ -12,8 +12,16 @@ import type { S7CommPlusCommunicationResourceSnapshot } from '../communication-r
 import type { ItemAddress } from '../address.js';
 import type { PValue } from '../core/p-value.js';
 
+/** The protocol session owns the entire logical read and batches it on the wire. */
+export interface IS7CommPlusBulkReadSession {
+  readValues: IS7CommPlusSession['readValues'];
+  readonly supportsBulkRead: true;
+}
+
 /** Native asynchronous session boundary; C# out parameters become named result fields. */
 export interface IS7CommPlusSession {
+  readonly supportsBulkRead?: boolean;
+  invalidateSymbolMetadata?(): void;
   readonly isConnected: boolean;
   readonly lastErrorDetail: string;
   readonly requestTimeoutMilliseconds: number;
@@ -25,6 +33,7 @@ export interface IS7CommPlusSession {
   browseVariables: S7CommPlusProtocolBrowser['browse'];
   browseBlocks: S7CommPlusMetadataService['browseBlocks'];
   getPlcStructureXml: S7CommPlusMetadataService['getPlcStructureXml'];
+  getPlcStructureHash: S7CommPlusMetadataService['getPlcStructureHash'];
   getBlockContent: S7CommPlusMetadataService['getBlockContent'];
   getSymbolComments: S7CommPlusMetadataService['getSymbolComments'];
   getPlcTagBySymbol: S7CommPlusProtocolBrowser['getPlcTagBySymbol'];
@@ -37,6 +46,8 @@ export interface IS7CommPlusSession {
   getCpuCultureInfo: S7CommPlusMetadataService['getCpuCultureInfo'];
   getTextLists(languageIds: Iterable<number> | null): ReturnType<S7CommPlusTextListService['getTextLists']>;
   getCommunicationResources(): Promise<{ result: number; resources: S7CommPlusCommunicationResourceSnapshot }>;
+  getCachedCommunicationResources(): Promise<{ result: number; resources: S7CommPlusCommunicationResourceSnapshot | null }>;
+  getAlarmClasses: S7CommPlusAlarmBrowseService['getAlarmClasses'];
   getActiveAlarms: S7CommPlusAlarmBrowseService['getActiveAlarms'];
   readValues(addresses: readonly ItemAddress[]): Promise<{ result: number; values: (PValue | null)[]; errors: bigint[] }>;
   writeValues(addresses: readonly ItemAddress[], values: readonly PValue[]): Promise<{ result: number; errors: bigint[] }>;

@@ -6,7 +6,7 @@ import { ValueDInt } from './core/primitive-values.js';
 import type { PlcTagValueSession } from './client-api/plc-tag-operations.js';
 import { S7CommPlusProtocolConstants } from './internal/protocol-constants.js';
 export class S7CommPlusCommunicationResourceSnapshot {
-  tagsPerReadRequestMax = 20; tagsPerWriteRequestMax = 20;
+  constructor(public tagsPerReadRequestMax = 20, public tagsPerWriteRequestMax = 20) {}
   plcAttributesMax = 0; plcAttributesFree = 0; plcSubscriptionsMax = 0; plcSubscriptionsFree = 0;
   subscriptionMemoryMax = 0; subscriptionMemoryFree = 0;
   async readMax(session: Pick<PlcTagValueSession, 'readValues'>): Promise<number> {

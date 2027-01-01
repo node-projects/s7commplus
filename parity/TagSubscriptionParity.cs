@@ -21,13 +21,14 @@ internal static class TagSubscriptionParity
             var session = new Session(); var service = new S7CommPlusTagSubscriptionService(session);
             var tags = Enumerable.Range(0, count).Select(i => (PlcTag)new PlcTagInt("tag" + i, new ItemAddress("8A0E0001.A.1.2.3.4.5"), 5)).ToList();
             for (var attempt = 0; attempt < 2; attempt++) {
-                var result = service.Create(tags, 1000, credit, out var id);
+                var result = service.Create(tags, 1000, credit, out var id, out _);
                 yield return new { kind = "tagSubscriptionCreate", credit, count, attempt, result, id, session.Hex, session.Disconnections };
             }
         }
     }
     private sealed class Session : IS7CommPlusProtocolSession
     {
+        public bool IsPlaintextSession => false;
         public string Hex;
         public int Disconnections;
         public int LastError { get; set; }

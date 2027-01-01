@@ -43,7 +43,7 @@ test('HZ scalar and array STRING tags include mode/escape bytes in fixed storage
   const array = new PlcTagStringArray('Test', new ItemAddress(), 123, 64); array.setStringEncoding('hz-gb-2312'); array.value = [input, input];
   const arrayWire = array.getWriteValue(); assert.equal(arrayWire.getValue().length, 132);
   array.processReadResult(arrayWire, 0n); assert.deepEqual(array.value.map(units), [vector.decodedUnits, vector.decodedUnits]);
-  const short = new PlcTagString('Short', new ItemAddress(), 123, 5); short.setStringEncoding('hz-gb-2312'); short.value = '中';
-  assert.throws(() => short.getWriteValue(), RangeError);
+  const short = new PlcTagString('Short', new ItemAddress(), 123, 5); short.setStringEncoding('hz-gb-2312');
+  assert.throws(() => { short.value = '中'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
   short.value = '~'; assert.equal(short.getWriteValue().getValue()[1], 2);
 });

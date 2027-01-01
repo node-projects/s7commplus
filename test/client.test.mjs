@@ -51,7 +51,8 @@ async function fakePlc(t, behavior = {}) {
       const payloadLimit = Math.min(1024, 2 ** (behavior.tpduExponent ?? 10)) - 7;
       for (let offset = 0; offset < bytes.length; offset += payloadLimit) {
         const part = bytes.subarray(offset, offset + payloadLimit);
-        socket.write(new Writer().u8(3).u8(0).u16(part.length + 7).u8(2).u8(0xf0).u8(0x80).bytes(part).build());
+        const eot = offset + part.length === bytes.length ? 0x80 : 0;
+        socket.write(new Writer().u8(3).u8(0).u16(part.length + 7).u8(2).u8(0xf0).u8(eot).bytes(part).build());
       }
     }
     function sendPdu(version, pdu) {
@@ -61,7 +62,9 @@ async function fakePlc(t, behavior = {}) {
     }
     peerPdu = sendPdu;
     function response(version, fn, seq, body, code = 0n) {
-      sendPdu(version, new Writer().u8(0x32).u16(0).u16(fn).u16(0).u16(seq).u8(0x34).vlq(code, 64).bytes(body).build());
+      // Each simulated CreateObject reply includes the optional object (flag bit 1).
+      const flags = fn === F.CreateObject ? 0x36 : 0x34;
+      sendPdu(version, new Writer().u8(0x32).u16(0).u16(fn).u16(0).u16(seq).u8(flags).vlq(code, 64).bytes(body).build());
     }
     peerResponse = response;
     function handle(pdu) {
@@ -194,6 +197,15 @@ async function fakePlc(t, behavior = {}) {
             attributes: new Map(), objects: program ? [{ relationId: 0x8a0e0001, classId: Ids.DB_Class_Rid,
               attributes: new Map([[Ids.ObjectVariableTypeName, value(D.WString, 'InstanceDB')]]), objects: [] }] : [] }, body);
           response(version, fn, seq, body.build()); return;
+        }
+        if (behavior.alarmSubscription && objectId === Ids.NativeObjects_thePLCProgram_Rid) {
+          // Alarm subscriptions discover class definitions before creating the subscription.
+          assert.equal(r.count(), 0); assert.equal(r.u8(), 1); assert.equal(r.u8(), 1);
+          assert.equal(r.u8(), 0); assert.equal(r.u8(), 0);
+          assert.equal(r.count(), 1); assert.equal(r.count(), Ids.Block_AlarmDescription);
+          assert.equal(r.count(), readIntegrity);
+          response(version, fn, seq, new Writer().u32(objectId).vlq(seq + readIntegrity).build());
+          return;
         }
         if (behavior.cultureInfo) {
           assert.equal(r.count(), 0); assert.equal(r.u8(), 0); assert.equal(r.u8(), 1);
@@ -378,12 +390,12 @@ test('actual native response dispatcher matches C# unrelated-response vectors', 
   for (const vector of cases) {
     const client = new S7CommPlusClient({ address: 'unused' }); mockConnectedSession(client);
     let matched = null;
-    client.protocolSession.pendingResponse = { functionCode: vector.function, sequenceNumber: vector.sequence,
-      resolve: reader => { matched = reader.buffer.toString('hex'); }, reject: error => { throw error; } };
+    client.protocolSession.pendingResponses.set(vector.sequence, { functionCode: vector.function,
+      resolve: reader => { matched = reader.buffer.toString('hex'); }, reject: error => { throw error; } });
     for (const hex of vector.inputs) client.protocolSession.onDataReceived(Buffer.from(hex, 'hex'));
     assert.equal(matched, vector.received); assert.equal(client.isConnected, true);
     assert.equal(vector.error === 0, matched !== null);
-    client.protocolSession.pendingResponse = undefined; client.close();
+    client.protocolSession.pendingResponses.clear(); client.close();
   }
 });
 for (const readResponseVersion of [1, 3]) {
@@ -403,8 +415,8 @@ test('notification dispatch matches C# direct, idle and response-queued paths ov
       const arrived = once(client.transport, 'pdu'); sendPdu(bytes[0], bytes.subarray(1)); await arrived; sent = true;
     };
     if (vector.expectedResponseFirst) {
-      client.protocolSession.pendingResponse = { functionCode: F.GetVariable, sequenceNumber: 600, resolve() {}, reject() {} };
-      await send(); client.protocolSession.pendingResponse = undefined;
+      client.protocolSession.pendingResponses.set(600, { functionCode: F.GetVariable, resolve() {}, reject() {} });
+      await send(); client.protocolSession.pendingResponses.clear();
     } else if (vector.scenario === 'idleBeforeWait') await send();
     for (const expected of vector.reads) {
       const waiting = client.protocolSession.waitForNotification(expected.subscriptionId, sent ? 10 : 250);
@@ -461,14 +473,14 @@ test('real TCP/COTP/TLS handshake, read batching, concurrent callers, and opt-in
   await client.connect(); await client.disconnect();
 });
 
-test('TLS reads and writes honor negotiated frame limits and fragment individually oversized writes', async t => {
+test('TLS reads span negotiated transport fragments and oversized writes remain separate requests', async t => {
   const readCounts = [], writeCounts = [];
   const { client } = await fakePlc(t, { tpduExponent: 7, systemLimit: 20, clientOptions: { enableWrites: true },
     onRead: count => readCounts.push(count), onWrite: values => writeCounts.push(values.length) });
   await client.connect(); assert.equal(client.transport.tpduSize, 128);
   const addresses = Array.from({ length: 8 }, (_, i) => new ItemAddress(`8A0E${(i + 1).toString(16).padStart(4, '0')}.1.7F.80.FFFFFFFF`));
   const read = await client.read(addresses); assert.equal(read.length, 8); assert.ok(read.every(item => item.isSuccess));
-  assert.deepEqual(readCounts, [2, 2, 2, 2]);
+  assert.deepEqual(readCounts, [8]);
   const written = await client.write(addresses.slice(0, 3).map(address => ({ address, value: value(D.Blob, { rootId: 0, data: Buffer.alloc(600) }) })));
   assert.ok(written.every(item => item.isSuccess)); assert.deepEqual(writeCounts, [1, 1, 1]);
   await client.disconnect();
@@ -777,7 +789,8 @@ test('native browse serializes multi-request acquisition alongside ordinary read
   assert.deepEqual(browsed, { result: 0, varInfoList: [] });
   assert.equal(read[0].value.getValue(), 0x90001234);
   const typeInfo = await client.getTypeInformation(Ids.ObjectOMSTypeInfoContainer);
-  assert.equal(typeInfo.result, 0); assert.equal(typeInfo.objList[0].classId, Ids.ClassOMSTypeInfoContainer);
+  // GetTypeInformation flattens the container, which has no children in this fixture.
+  assert.equal(typeInfo.result, 0); assert.deepEqual(typeInfo.objList, []);
   await client.disconnect();
 });
 
@@ -822,7 +835,7 @@ test('client explores recursive object metadata using the native Explore request
   assert.equal(objects[0].getAttribute(123).value, 'Metadata測試');
   await client.disconnect();
 });
-for (const scenario of ['hangRead', 'closeRead', 'badReadIndex']) {
+for (const scenario of ['hangRead', 'closeRead']) {
   test(`${scenario} rejects the request and invalidates the session`, async t => {
     const { client } = await fakePlc(t, { [scenario]: true });
     await client.connect();
@@ -980,18 +993,17 @@ test('read retries stop after one failed reconnect', async t => {
   await assert.rejects(client.read([ItemAddress.datablock(1, 2)]));
   assert.equal(stats().reads, 3); assert.equal(client.isConnected, false);
 });
-test('autoReconnect reports the thrown item-index failure and a failed reconnect without another retry', async t => {
-  const { client, stats } = await fakePlc(t, { badReadIndex: true, clientOptions: { autoReconnect: true } });
+for (const autoReconnect of [false, true]) test(`out-of-range read item returns a non-transient ISO error without reconnecting (autoReconnect=${autoReconnect})`, async t => {
+  const { client, stats } = await fakePlc(t, { badReadIndex: true, clientOptions: { autoReconnect } });
+  await client.connect();
   const errors = [];
   client.on('communicationError', args => errors.push(args.exception));
   await assert.rejects(client.read([ItemAddress.datablock(1, 2)]), error =>
-    error.errorCode === S7Consts.errCliFunctionRefused && error.isTransient && error.operation === 'Connect'
-    && error.cause?.name === 'ArgumentException' && /same key/i.test(error.cause?.message));
-  assert.equal(errors.length, 2);
-  assert.match(errors[0].cause.message, /item index/i);
-  assert.equal(errors[0].errorCode, S7Consts.errCliFunctionRefused);
-  assert.equal(errors[1].operation, 'Connect');
-  assert.equal(stats().reads, 3); assert.equal(client.isConnected, false);
+    error.errorCode === S7Consts.errIsoInvalidPDU && !error.isTransient && error.operation === 'ReadValues');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].errorCode, S7Consts.errIsoInvalidPDU);
+  assert.equal(stats().reads, 2); assert.equal(client.isConnected, true);
+  await client.disconnect();
 });
 
 test('TLS reads retain C# diagnostic-only integrity handling without reconnecting', async t => {

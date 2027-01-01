@@ -11,7 +11,7 @@ internal static class CreateObjectResponseParity
             using var stream = new MemoryStream();
             S7p.EncodeByte(stream, version); S7p.EncodeByte(stream, Opcode.Response);
             S7p.EncodeUInt16(stream, 0); S7p.EncodeUInt16(stream, Functioncode.CreateObject); S7p.EncodeUInt16(stream, 0);
-            S7p.EncodeUInt16(stream, 65535); S7p.EncodeByte(stream, 0x34); S7p.EncodeUInt64Vlq(stream, 128);
+            S7p.EncodeUInt16(stream, 65535); S7p.EncodeByte(stream, 0x36); S7p.EncodeUInt64Vlq(stream, 128);
             S7p.EncodeByte(stream, (byte)count);
             for (var i = 0; i < count; i++) S7p.EncodeUInt32Vlq(stream, uint.MaxValue - (uint)i);
             var obj = new PObject(42, 43, 44); obj.AddAttribute(128, new ValueWString("測試"));

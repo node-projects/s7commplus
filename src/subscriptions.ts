@@ -15,6 +15,7 @@ export class S7CommPlusSubscriptionOptions {
   creditLimitStep = S7CommPlusProtocolConstants.defaultSubscriptionCreditLimitStep;
   maxConsecutiveTimeoutsBeforeFault = 0;
   deleteOnStop = true;
+  activateTisTraceOnCreate = true;
   get notificationTimeoutMilliseconds(): number {
     const value = Math.trunc(this.notificationTimeout);
     if (!Number.isFinite(value) || value < -2147483648 || value > 2147483647)

@@ -1,9 +1,9 @@
 {
-  "repository": "https://github.com/jogibear9988/S7CommPlusDriver",
-  "commit": "e1604c5fed4120c5ea68840088886bf3d6cd63a5",
-  "commitDate": "2026-10-02T16:08:12+02:00",
-  "commitSubject": "Merge origin/master: add trace lifecycle and HMI session defaults",
+  "repository": "https://github.com/dotnetprojects/S7CommPlusDriver",
+  "commit": "b4b94acc768bf1eaac54183182e69b72128201e7",
+  "commitDate": "2026-12-25T22:11:26+01:00",
+  "commitSubject": "Merge pull request #46 from Stormer293/fix/multidim-bool-standard-db",
   "baseline": "csharp-baseline.json",
-  "baselineSha256": "be11ebbb5f81f390197a2eb6246c21aaca67ffc1bb1c304332c112e4db8c0b09",
+  "baselineSha256": "ef17b80e588f2efb95e79ac42f9ce589c53eb380e9e49f51e7b1cc3c32ac277c",
   "overlay": null
 }

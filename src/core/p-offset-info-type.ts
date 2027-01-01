@@ -46,11 +46,15 @@ export abstract class POffsetInfoType {
     static readonly OffsetInfoType = OffsetInfoType;
     optimizedAddress = 0;
     nonoptimizedAddress = 0;
+    #structMemberArray = false;
+    protected get isStructMemberArray(): boolean { return this.#structMemberArray; }
+    maxStringLength(): number { return 0; }
     abstract hasRelation(): boolean;
     abstract is1Dim(): boolean;
     abstract isMDim(): boolean;
     static deserialize(buffer: Reader, offsetInfoType: number, length?: S7pReference<number>): POffsetInfoType | null {
-        switch (offsetInfoType) {
+        const recordType = offsetInfoType;
+        switch (recordType) {
             case OffsetInfoType.FbArray:
                 return POffsetInfoTypeFbArray.deserialize(buffer, length);
             case OffsetInfoType.StructElemStd:
@@ -61,10 +65,14 @@ export abstract class POffsetInfoType {
                 return POffsetInfoTypeString.deserialize(buffer, length);
             case OffsetInfoType.StructElemArray1Dim:
             case OffsetInfoType.Array1Dim:
-                return POffsetInfoTypeArray1Dim.deserialize(buffer, length);
+                const array1Dim = POffsetInfoTypeArray1Dim.deserialize(buffer, length);
+                array1Dim.#structMemberArray = recordType === OffsetInfoType.StructElemArray1Dim;
+                return array1Dim;
             case OffsetInfoType.StructElemArrayMDim:
             case OffsetInfoType.ArrayMDim:
-                return POffsetInfoTypeArrayMDim.deserialize(buffer, length);
+                const arrayMDim = POffsetInfoTypeArrayMDim.deserialize(buffer, length);
+                arrayMDim.#structMemberArray = recordType === OffsetInfoType.StructElemArrayMDim;
+                return arrayMDim;
             case OffsetInfoType.StructElemStruct:
             case OffsetInfoType.Struct:
                 return POffsetInfoTypeStruct.deserialize(buffer, length);
@@ -535,6 +543,7 @@ export class POffsetInfoTypeArrayMDim extends POffsetInfoType implements IOffset
     hasRelation(): boolean { return false; }
     is1Dim(): boolean { return false; }
     isMDim(): boolean { return true; }
+    override maxStringLength(): number { return this.isStructMemberArray ? this.unspecifiedOffsetinfo2 : this.unspecifiedOffsetinfo1; }
     static deserialize(buffer: Reader, length?: S7pReference<number>): POffsetInfoTypeArrayMDim;
     static deserialize(buffer: Reader, offsetInfoType: number, length?: S7pReference<number>): POffsetInfoTypeArrayMDim;
     static deserialize(buffer: Reader, lengthOrType?: S7pReference<number> | number, inheritedLength?: S7pReference<number>): POffsetInfoTypeArrayMDim {
@@ -622,6 +631,7 @@ export class POffsetInfoTypeArray1Dim extends POffsetInfoType implements IOffset
     hasRelation(): boolean { return false; }
     is1Dim(): boolean { return true; }
     isMDim(): boolean { return false; }
+    override maxStringLength(): number { return this.isStructMemberArray ? this.unspecifiedOffsetinfo2 : this.unspecifiedOffsetinfo1; }
     static deserialize(buffer: Reader, length?: S7pReference<number>): POffsetInfoTypeArray1Dim;
     static deserialize(buffer: Reader, offsetInfoType: number, length?: S7pReference<number>): POffsetInfoTypeArray1Dim;
     static deserialize(buffer: Reader, lengthOrType?: S7pReference<number> | number, inheritedLength?: S7pReference<number>): POffsetInfoTypeArray1Dim {
@@ -684,6 +694,7 @@ export class POffsetInfoTypeString extends POffsetInfoType {
     hasRelation(): boolean { return false; }
     is1Dim(): boolean { return false; }
     isMDim(): boolean { return false; }
+    override maxStringLength(): number { return Math.min(this.unspecifiedOffsetinfo1, this.unspecifiedOffsetinfo2); }
     static deserialize(buffer: Reader, length?: S7pReference<number>): POffsetInfoTypeString;
     static deserialize(buffer: Reader, offsetInfoType: number, length?: S7pReference<number>): POffsetInfoTypeString;
     static deserialize(buffer: Reader, lengthOrType?: S7pReference<number> | number, inheritedLength?: S7pReference<number>): POffsetInfoTypeString {

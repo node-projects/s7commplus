@@ -1,5 +1,13 @@
 {
   "types": {
+    "S7CommPlusDriver.BsdSocketS7Transport": {
+      "name": "SocketS7Transport",
+      "reason": "Node's net.Socket provides the transport on all supported platforms. MsgSocket and SocketS7Transport handle connection, timeouts, sends and receives for both C# socket paths."
+    },
+    "S7CommPlusDriver.Internal.S7CommPlusReceiveQueue`1": {
+      "name": "S7CommPlusReceiveChannel",
+      "reason": "The asynchronous native queue is specialized for ReceivedS7PlusPdu and completes waiting readers without blocking the event loop."
+    },
     "S7CommPlusDriver.Internal.S7CommPlusSymbolCrc+PathSegment": {
       "name": "SymbolCrcPathSegment",
       "reason": "The nested CLR path segment is a named TypeScript module class."
@@ -10,6 +18,36 @@
     }
   },
   "members": {
+    "S7CommPlusDriver.Internal.S7CommPlusReceiveQueue`1.Read": {
+      "name": "readAsync",
+      "outputs": {
+        "item": "pdu"
+      },
+      "returnField": "errorCode",
+      "reason": "Reading the queue returns one ReceivedS7PlusPdu whose errorCode includes timeout and disconnect status and whose pdu contains the received reader."
+    },
+    "S7CommPlusDriver.PTagDescription.Deserialize": {
+      "returnField": "length",
+      "reason": "The decoded name, element and consumed byte count are returned together."
+    },
+    "S7CommPlusDriver.S7CommPlusMetadataService.TryGetBlockClass": {
+      "outReturn": "nullable",
+      "reason": "A missing entry in the block class cache returns null. A found entry returns the class ID directly."
+    },
+    "S7CommPlusDriver.S7CommPlusProtocolSession.BrowseBlocksWithChangeStamps": {
+      "outputs": {
+        "blocks": "exploreData"
+      },
+      "reason": "Both browsing methods return the same exploreData collection, with stamps attached to the block records when requested."
+    },
+    "S7CommPlusDriver.ValueStruct.DecodePackedCounter": {
+      "returnField": "length",
+      "reason": "Packed counter decoding returns the S7p decoder's length and value pair."
+    },
+    "S7CommPlusDriver.ValueStruct.TryGetStructElement": {
+      "outReturn": "nullable",
+      "reason": "The map lookup returns the element directly. Undefined indicates an absent key and null preserves a present null element."
+    },
     "S7CommPlusDriver.S7CommPlusProtocolSession.m_LastError": {
       "name": "lastError",
       "reason": "The native session omits the C# m_ member prefix."
@@ -71,6 +109,12 @@
     }
   },
   "excludedMembers": {
+    "S7CommPlusDriver.GetMultiVariablesRequest.GetSerializedLength": "The request size calculation returns a JavaScript number for comparison with byte lengths and payload limits. ReadRequestLengthTests and the native multi-request fixtures exercise VLQ widths, address mutations and CRC omission. Protocol lengths are bounded well within the exact integer range.",
+    "S7CommPlusDriver.S7CommPlusMetadataService.<BlockChangeStamp>g__Number|8_0": "The compiler-generated local function is the number closure inside S7CommPlusMetadataService.blockChangeStamp.",
+    "S7CommPlusDriver.S7CommPlusReadPipeline.<Execute>g__FillWindow|1_0": "The compiler-generated window refill function is the inner pending.size loop in S7CommPlusReadPipeline.execute.",
+    "S7CommPlusDriver.S7CommPlusReadPipeline.Execute": "The native execute method takes a batch factory capturing addresses, item limit and plaintext framing. The session combines send and receive into one promise per sequence, supplies staging arrays and receives the status. Session batching tests compare out-of-order completion and error handling.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugCreateReadRequestBatchForTests": "Native session batching fixtures call createReadRequestBatch directly.",
+    "S7CommPlusDriver.S7CommPlusProtocolSession.DebugOnBorrowedDataReceivedForTests": "Node tests inject buffers at the receive boundary and check preservation of queued payloads after the source buffer changes.",
     "S7CommPlusDriver.S7CommPlusProtocolSession.DebugApplyRequestTimeoutForTests": "C# test-only client construction hook; native timeout fixtures inject the transport and check its timeout fields directly.",
     "S7CommPlusDriver.S7CommPlusProtocolSession.DebugCreateWriteRequestBatchForTests": "C# test-only wrapper; native fixtures call createWriteRequestBatch and getSerializedRequestLengthForBatching directly.",
     "S7CommPlusDriver.S7CommPlusProtocolSession.DebugEnableLegacyDigestForTests": "C# test-only key injection hook; native legacy framing fixtures inject the native transport's session key.",
@@ -82,10 +126,17 @@
     "S7CommPlusDriver.S7CommPlusProtocolSession.DebugBuildLegacyProtectedPduForTests": "C# test-only wrapper; upstream trace lifecycle vectors compare its complete protected PDU bytes and size/error boundaries against the native frames function directly."
   },
   "excludedTypes": {
+    "S7CommPlusDriver.BsdSocketS7Transport+TimeVal": "Node timers express socket deadlines in milliseconds. There is no native timeval ABI crossing.",
+    "S7CommPlusDriver.S7p+DoubleBits": "Buffer double read and write operations implement the IEEE 754 representation without a CLR overlay struct.",
+    "S7CommPlusDriver.S7p+SingleBits": "Buffer float read and write operations implement the IEEE 754 representation without a CLR overlay struct.",
+    "System.Text.RegularExpressions.Generated.EscapedXmlCharacter_3": "DriverRegex.escapedXmlCharacter supplies the JavaScript regular expression for escaped XML characters.",
+    "System.Text.RegularExpressions.Generated.MultiDimensionArrayIndex_1": "DriverRegex.multiDimensionArrayIndex supplies the JavaScript regular expression for multidimensional indices.",
+    "System.Text.RegularExpressions.Generated.SessionVersion_2": "DriverRegex.sessionVersion supplies the JavaScript regular expression for firmware identifiers.",
+    "System.Text.RegularExpressions.Generated.SingleDimensionArrayIndex_0": "DriverRegex.singleDimensionArrayIndex supplies the JavaScript regular expression for single indices.",
     "OpenSsl.OpenSslTlsConnector": "The authorized node:tls backend replaces the separate OpenSSL connector implementation.",
     "OpenSsl.OpenSslTlsConnector+CallbackAdapter": "NodeTlsConnector uses the native callback interface directly.",
     "S7CommPlusDriver.Tls.BouncyCastleTlsConnector": "The authorized node:tls backend replaces the separate BouncyCastle connector implementation.",
-    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+AcceptAnyServerCertificateAuthentication": "Certificate authentication is implemented through Node TLS connection options.",
+    "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+ServerAuthentication": "NodeTlsConnector uses the TLS connection options, SHA-256 pin and validator callback to check the peer certificate.",
     "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+BlockingTlsRecordStream": "Node TLS operates on the native socket stream instead of a BouncyCastle blocking record stream.",
     "S7CommPlusDriver.Tls.BouncyCastleTlsConnector+PlcTlsClient": "The BouncyCastle protocol client is replaced by Node TLS connection configuration."
   }

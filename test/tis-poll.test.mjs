@@ -16,7 +16,7 @@ test('TIS polling matches actual C# fallback requests, diagnostics, credit failu
       if (reply.hex !== null) session.receivedPdu = new Reader(Buffer.from(reply.hex, 'hex'));
       return reply.result;
     };
-    const session = { sessionId: 1, sessionId2: 0x12345678, sendFunction: send, sendFunctionAndWait: send,
+    const session = { sessionId: 1, sessionId2: 0x12345678, sendFunction: send, sendFunctionAndWait: send, checkResponse: () => 0,
       async waitForNotification(id, timeout) { calls.push(`wait:${id}:${timeout}`); return { result: 77, notification: null }; }
     };
     const service = vector.service === 'watch' ? new S7CommPlusTisWatchSubscriptionService(session) : new S7CommPlusTisTraceSubscriptionService(session);

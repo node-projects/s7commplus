@@ -37,7 +37,7 @@ function input(v) {
 const fault = error => error ? { type: error.name, message: error.message, parameter: error.paramName ?? null } : null;
 function wireSession(v) {
   const calls = []; let index = 0;
-  const session = { sessionId: 1, receivedPdu: new d.Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
+  const session = { sessionId: 1, checkResponse: () => 0, receivedPdu: new d.Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
     const output = new d.Writer(); request.serialize(output); calls.push('send:' + output.build().toString('hex'));
     const reply = v.replies[index++]; assert.ok(reply);
     if (reply.hex !== null) session.receivedPdu = new d.Reader(Buffer.from(reply.hex, 'hex'));

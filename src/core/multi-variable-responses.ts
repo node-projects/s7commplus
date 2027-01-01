@@ -45,7 +45,10 @@ export class GetMultiVariablesResponse implements IS7pResponse {
   sequenceNumber = 0;
   integrityId = 0;
   withIntegrityId = true;
-  constructor(public protocolVersion: number) {
+  constructor(public protocolVersion: number, expectedValueCount = 0) {
+    // JS Map has no initial-capacity argument, but preserve C# input validation.
+    if (!Number.isInteger(expectedValueCount) || expectedValueCount < 0 || expectedValueCount > 0x7fffffff)
+      throw new RangeError('expectedValueCount');
     defineClrDictionaryField<number, PValue>(this, 'values');
     defineClrDictionaryField<number, bigint>(this, 'errorValues');
   }
@@ -80,10 +83,10 @@ export class GetMultiVariablesResponse implements IS7pResponse {
     return text + '</ValueList>' + EOL + errorList(this.errorValues) + '</ResponseSet>' + EOL
       + tag('IntegrityId', this.integrityId) + '</GetMultiVariablesResponse>' + EOL;
   }
-  static deserializeFromPdu(pdu: Reader): GetMultiVariablesResponse | null {
+  static deserializeFromPdu(pdu: Reader, expectedValueCount = 0): GetMultiVariablesResponse | null {
     const version = responseVersion(pdu, Functioncode.GetMultiVariables);
     if (version === null) return null;
-    const response = new GetMultiVariablesResponse(version);
+    const response = new GetMultiVariablesResponse(version, expectedValueCount);
     response.deserialize(pdu);
     return response;
   }

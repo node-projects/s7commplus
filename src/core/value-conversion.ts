@@ -36,6 +36,7 @@ export function toProtocolValue(value: WireValue, depth = 0): PValue {
       const result = new ValueStruct(data.typeId, elementFlags);
       result.packedStructInterfaceTimestamp = data.timestamp ?? 0n;
       result.packedStructTransportFlags = data.transportFlags ?? 2;
+      result.packedStructFirstCount = data.count ?? 0;
       if ((data.typeId > 0x90000000 && data.typeId < 0x9fffffff) || (data.typeId > 0x02000000 && data.typeId < 0x02ffffff)) {
         result.addStructElement(data.typeId, new ValueByteArray([...data.data ?? []]));
       } else {

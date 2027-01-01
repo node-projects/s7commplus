@@ -37,7 +37,8 @@ test('block metadata type mapping matches C# and browse preserves filtering, ord
   const service = new Service({});
   const program = new PObject(1, Ids.PLCProgram_Class_Rid);
   const classes = [Ids.DB_Class_Rid, Ids.FB_Class_Rid, Ids.FC_Class_Rid, Ids.OB_Class_Rid, 2637, ...Array.from({ length: 20 }, (_, i) => 2639 + i), 8440];
-  for (const [i, id] of [...classes, Ids.UDT_Class_Rid, 2638, 99999].entries()) {
+  classes.push(Ids.UDT_Class_Rid, Ids.TechnologyObjectDB_Class_Rid);
+  for (const [i, id] of [...classes, 2638, 99999].entries()) {
     const object = new PObject(0x8a0eff00 + i, id);
     if (i < classes.length) {
       object.addAttribute(Ids.ObjectVariableTypeName, new ValueWString(`Block ${i}`));
@@ -63,19 +64,19 @@ test('block metadata type mapping matches C# and browse preserves filtering, ord
   service.requests.sendExplore = async () => ({ result: 0, response: { objects: [] } });
   await assert.rejects(service.browseBlocks(), /program object/);
 });
-test('CPU identity preserves four-part versions, padded ASCII fields and optional project name', async () => {
+test('CPU identity preserves four-part versions, trims padded ASCII fields and reads optional project name', async () => {
   const data = Buffer.alloc(51, 32);
   data[8] = 0xff; data[28] = 0x80; data.set([1, 2, 255, 0], 47);
-  const replies = () => [ok(new ValueUSIntArray([20, 1, 0, 123, 2, 3, 4, 5])), ok(new ValueWString('CPU Grüße')),
-    ok(new ValueBlob(0, data)), ok(new ValueWStringArray(['v1', 'v2', 'Project']))];
+  const replies = () => [ok(new ValueBlob(0, data)), ok(new ValueWString('CPU Grüße')),
+    ok(new ValueUSIntArray([20, 1, 0, 123, 2, 3, 4, 5])), ok(new ValueWStringArray(['v1', 'v2', 'Project']))];
   const fixture = sessionService(replies());
   const { result, cpuInfo } = await fixture.service.getCpuInfo();
   assert.equal(result, 0); assert.equal(cpuInfo.plcName, 'CPU Grüße'); assert.equal(cpuInfo.projectName, 'Project');
   assert.equal(cpuInfo.versionTia.toString(), '20.1.0.123'); assert.equal(cpuInfo.version2.toString(), '2.3.4.5');
   assert.equal(cpuInfo.cpuFirmware.toString(), '1.2.255.0');
-  assert.equal(cpuInfo.cpuMlfb, '?' + ' '.repeat(18)); assert.equal(cpuInfo.cpuSerial, '?' + ' '.repeat(15));
-  assert.deepEqual(fixture.calls, [[Ids.NativeObjects_theASRoot_Rid, 2459], [Ids.NativeObjects_theCPUCommon_Rid, 233],
-    [Ids.NativeObjects_theCPUProxy_Rid, 3753], [Ids.ReleaseMngmtRoot_Rid, 8342]]);
+  assert.equal(cpuInfo.cpuMlfb, '?'); assert.equal(cpuInfo.cpuSerial, '?');
+  assert.deepEqual(fixture.calls, [[Ids.NativeObjects_theCPUProxy_Rid, 3753], [Ids.NativeObjects_theCPUCommon_Rid, 233],
+    [Ids.NativeObjects_theASRoot_Rid, 2459], [Ids.ReleaseMngmtRoot_Rid, 8342]]);
   for (let i = 0; i < 4; i++) {
     const responses = replies(); responses[i] = failure(100 + i);
     const failed = sessionService(responses);
@@ -87,10 +88,19 @@ test('CPU identity preserves four-part versions, padded ASCII fields and optiona
   assert.equal(Service.getOptionalCpuProjectName(new ValueWStringArray(['1', '2', ''])), '');
 });
 test('CPU identity rejects truncated records and unexpected protocol types', async () => {
-  await assert.rejects(sessionService([ok(new ValueUSIntArray([1, 2]))]).service.getCpuInfo(), RangeError);
-  await assert.rejects(sessionService([ok(new ValueDInt(1))]).service.getCpuInfo(), TypeError);
-  await assert.rejects(sessionService([ok(new ValueUSIntArray(Array(8).fill(0))), ok(new ValueWString('cpu')),
-    ok(new ValueBlob(0, Buffer.alloc(50)))]).service.getCpuInfo(), RangeError);
+  for (const replies of [[ok(new ValueBlob(0, Buffer.alloc(50)))], [ok(new ValueDInt(1))],
+    [ok(new ValueBlob(0, Buffer.alloc(51))), ok(new ValueWString('cpu')), ok(new ValueUSIntArray([1, 2]))]]) {
+    assert.deepEqual(await sessionService(replies).service.getCpuInfo(), { result: S7Consts.errIsoInvalidPDU8, cpuInfo: null });
+  }
+});
+test('plaintext identity skips reset-prone requests and permits unavailable names', async () => {
+  const { service, calls } = sessionService([ok(new ValueBlob(0, Buffer.alloc(51))), failure(88)]);
+  service.session.isPlaintextSession = true;
+  const { result, cpuInfo } = await service.getCpuInfo();
+  assert.equal(result, 0);
+  assert.equal(cpuInfo.plcName, null);
+  assert.equal(cpuInfo.versionTia, null);
+  assert.equal(calls.length, 2);
 });
 test('CPU state reads display state first, falls back and ignores optional switch errors', async () => {
   const structure = new ValueStruct(1); structure.addStructElement(Ids.AS_DIS_OperatingState, new ValueDInt(8));

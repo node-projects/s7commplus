@@ -36,11 +36,19 @@ export class S7CommPlusClientOptions {
   browseTimeout: number = S7CommPlusDefaults.browseTimeout;
   autoReconnect = true;
   writeEnabled = false;
+  /** Maximum number of read requests in flight on one connection. */
+  readPipelineDepth = 1;
   legacySessionKeyRefreshEnabled = true;
   legacySessionKeyRefreshInterval = 25 * 60 * 1000;
   securityMode = S7CommPlusSecurityMode.Auto;
   /** Compatibility identifier only. Both C# values use Node's built-in TLS backend. */
   tlsBackend = S7CommPlusTlsBackend.BouncyCastle;
+  private certificatePin: Buffer | null = null;
+  get serverCertificateSha256Pin(): Buffer | null { return this.certificatePin === null ? null : Buffer.from(this.certificatePin); }
+  set serverCertificateSha256Pin(value: Uint8Array | null) { this.certificatePin = value === null ? null : Buffer.from(value); }
+  serverCertificateValidator: ((certificate: Buffer) => boolean) | null = null;
+  /** @internal DER leaf certificate observed during a TLS connection. */
+  observedServerCertificate: Buffer | null = null;
   negotiatedSecurityMode: S7CommPlusSecurityMode | null = null;
   legacyPublicKeyId: string | null = null;
   legacyPublicKeyFallbackEnabled = true;
@@ -62,6 +70,8 @@ export class S7CommPlusClientOptions {
     return `${plcFingerprint}:${trim(this.legacyPublicKeyId!)}`;
   }
   validate(): void {
+    if (!Number.isInteger(this.readPipelineDepth) || this.readPipelineDepth < 1 || this.readPipelineDepth > 16)
+      throw new RangeError('Read pipeline depth must be between 1 and 16.');
     if (isWhiteSpace(this.address)) throw new TypeError('PLC address is required.');
     if (!Number.isInteger(this.port) || this.port <= 0 || this.port > 65535) throw new RangeError('Port must be between 1 and 65535.');
     if (!Number.isInteger(this.localTsap) || this.localTsap < 0 || this.localTsap > 65535) throw new RangeError('Local TSAP must fit UInt16.');
@@ -69,7 +79,12 @@ export class S7CommPlusClientOptions {
     if (![0, 1].includes(this.sessionRole)) throw new RangeError('Session role is not supported.');
     for (const character of this.remoteTsap!) if (character.charCodeAt(0) > 0x7f) throw new TypeError('Remote TSAP must contain only ASCII characters.');
     if (this.remoteTsapBytes.length > 255) throw new RangeError('Remote TSAP must be 255 bytes or shorter.');
-    if (![0, 1, 2].includes(this.securityMode)) throw new RangeError('Security mode is not supported.');
+    if (![0, 1, 2, 3].includes(this.securityMode)) throw new RangeError('Security mode is not supported.');
+    if (this.certificatePin !== null && this.certificatePin.length !== 32)
+      throw new TypeError('Expected a 32-byte SHA-256 digest.');
+    if ((this.certificatePin !== null || this.serverCertificateValidator !== null)
+      && (this.securityMode !== S7CommPlusSecurityMode.Tls || this.tlsBackend !== S7CommPlusTlsBackend.BouncyCastle))
+      throw new TypeError('Server certificate checks require explicit TLS with the BouncyCastle backend.');
     if (![0, 1].includes(this.tlsBackend)) throw new RangeError('TLS backend is not supported.');
     if (!isWhiteSpace(this.legacyPublicKeyId) && !S7CommPlusClientOptions.isLegacyPublicKeyId(trim(this.legacyPublicKeyId!)))
       throw new TypeError('Legacy public-key id must contain exactly 16 hexadecimal characters.');

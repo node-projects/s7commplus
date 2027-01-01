@@ -4,6 +4,8 @@ internal static class SessionResponseParity
 {
     internal static IEnumerable<object> Generate()
     {
+        yield return Pipeline(false);
+        yield return Pipeline(true);
         foreach (var version in new byte[] { 1, 2, 3 })
         foreach (var kind in new[] { "initSslResponse", "deleteObjectResponse" })
         foreach (var integrity in new[] { false, true })
@@ -48,5 +50,41 @@ internal static class SessionResponseParity
             yield return new { kind, version, integrity, error, hex, reportedLength,
                 consumed, truncated, diagnostic = response.ToString().Replace("\r\n", "\n") };
         }
+    }
+
+    private static object Pipeline(bool plaintext)
+    {
+        var addresses = new[] { "8A0E0001.20", "8A0E0001.30" };
+        var sent = new Stack<GetMultiVariablesRequest>();
+        var replies = new List<string>();
+        ushort sequence = 0;
+        int Send(GetMultiVariablesRequest request)
+        {
+            request.SequenceNumber = ++sequence;
+            if (request.WithIntegrityId) request.IntegrityId = sequence;
+            sent.Push(request);
+            return 0;
+        }
+        (int, MemoryStream) Receive(GetMultiVariablesRequest expected, ISet<ushort> accepted)
+        {
+            var request = sent.Pop();
+            if (!accepted.Contains(request.SequenceNumber)) throw new InvalidOperationException();
+            var stream = new MemoryStream();
+            S7p.EncodeByte(stream, 2); S7p.EncodeByte(stream, Opcode.Response);
+            S7p.EncodeUInt16(stream, 0); S7p.EncodeUInt16(stream, Functioncode.GetMultiVariables);
+            S7p.EncodeUInt16(stream, 0); S7p.EncodeUInt16(stream, request.SequenceNumber);
+            S7p.EncodeByte(stream, 0x34); S7p.EncodeUInt64Vlq(stream, 0);
+            S7p.EncodeUInt32Vlq(stream, 1);
+            new ValueUDInt(request.AddressList[0].GetLocalId(0)).Serialize(stream);
+            S7p.EncodeUInt32Vlq(stream, 0); S7p.EncodeUInt32Vlq(stream, 0);
+            if (request.WithIntegrityId) S7p.EncodeUInt32Vlq(stream, request.IntegrityId + request.SequenceNumber);
+            replies.Add(Convert.ToHexString(stream.ToArray()));
+            stream.Position = 0;
+            return (0, stream);
+        }
+        var result = S7CommPlusReadPipeline.Execute(addresses.Select(a => new ItemAddress(a)).ToArray(),
+            1, 2, Send, Receive, (_, _) => 0, out var values, out var errors, plaintext);
+        return new { kind = "pipelineDispatch", plaintext, addresses, replies, result, errors,
+            values = values.Cast<ValueUDInt>().Select(v => v.GetValue()).ToArray() };
     }
 }

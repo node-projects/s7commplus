@@ -1,6 +1,6 @@
 {
-  "name": "@dotnetprojects/s7commplusdriver",
-  "version": "0.1.0",
+  "name": "s7commplus",
+  "version": "6.18.0",
   "description": "Native Node.js S7CommPlus driver for Siemens PLCs",
   "type": "module",
   "main": "./dist/index.js",

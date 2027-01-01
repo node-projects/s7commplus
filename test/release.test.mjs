@@ -7,16 +7,32 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { verifyReleaseArtifact } from '../scripts/release-artifact.mjs';
+import { alreadyPublished } from '../scripts/check-registry.mjs';
+
+test('release retries require identical registry bytes', async () => {
+  const pkg = { name: 's7commplus', version: '6.18.0' };
+  const query = async url => {
+    assert.equal(url, 'https://registry.npmjs.org/s7commplus/6.18.0');
+    return Response.json({ ...pkg, dist: { integrity: 'sha512-match' } });
+  };
+  assert.equal(await alreadyPublished(pkg, 'sha512-match', query), true);
+  assert.equal(await alreadyPublished(pkg, 'sha512-match', async () => new Response(null, {status: 404})), false);
+  await assert.rejects(alreadyPublished(pkg, 'sha512-other', query), /different artifact/);
+  await assert.rejects(alreadyPublished(pkg, 'sha512-match', async () => new Response(null, {status: 503})), /503/);
+});
 
 test('release artifact is singular, version-matched and checksum-verified before publishing', () => {
   const directory = mkdtempSync(join(tmpdir(), 's7commplus-artifact-test-'));
   try {
-    const bytes = Buffer.from('npm tarball fixture'), expected = { name: '@dotnetprojects/s7commplusdriver', version: '2.3.4' };
-    const artifact = { ...expected, filename: 'dotnetprojects-s7commplusdriver-2.3.4.tgz',
+    const bytes = Buffer.from('npm tarball fixture'), expected = { name: 's7commplus', version: '2.3.4' };
+    const artifact = { ...expected, filename: 's7commplus-2.3.4.tgz',
       integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
       shasum: createHash('sha1').update(bytes).digest('hex') };
     writeFileSync(join(directory, artifact.filename), bytes);
     assert.equal(verifyReleaseArtifact([artifact], directory, expected).filename, artifact.filename);
+    assert.equal(verifyReleaseArtifact({ s7commplus: artifact }, directory, expected).filename, artifact.filename);
+    assert.throws(() => verifyReleaseArtifact({ s7commplus: artifact, extra: artifact }, directory, expected));
+    assert.throws(() => verifyReleaseArtifact({ other: artifact }, directory, expected));
     writeFileSync(join(directory, 'package.json'), JSON.stringify(expected));
     writeFileSync(join(directory, 'npm-pack.json'), JSON.stringify([artifact]));
     const outputPath = join(directory, 'github-output');

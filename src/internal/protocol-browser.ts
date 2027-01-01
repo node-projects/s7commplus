@@ -1,6 +1,8 @@
 // Browse/GetTypeInformation from S7CommPlusProtocolSession.cs. LGPL-3.0-or-later.
 import { Ids, Softdatatype as S } from '../constants.js';
+import { DriverRegex } from './driver-regex.js';
 import { ItemAddress } from '../address.js';
+import { S7Consts } from '../net/errors.js';
 import { Browser, NodeType, VarInfo } from '../client-api/browser.js';
 import type { PlcTagValueSession } from '../client-api/plc-tag-operations.js';
 import { ValueRID, ValueWString, ValueDInt, ValueUDInt, ValueUDIntArray } from '../core/primitive-values.js';
@@ -27,8 +29,10 @@ function browseValue<T>(value: unknown, expected: abstract new (...args: any[]) 
   }
   return requireClrReference(value as T | null);
 }
-function missingExploreObject(): never {
-  throw Object.assign(new Error('Sequence contains no matching element'), { name: 'InvalidOperationException' });
+function isDatablock(object: PObject): boolean {
+  const area = object.relationId >>> 16;
+  return (object.classId === Ids.DB_Class_Rid || object.classId === Ids.TechnologyObjectDB_Class_Rid)
+    && (area === 0x8a0e || area === 0x8a11);
 }
 function symbolFailure(message: string): never {
   throw Object.assign(new Error(message), { name: 'Exception' });
@@ -47,11 +51,6 @@ function arrayOffset<T>(offset: unknown, marker: symbol, interfaceName: string):
   }
   return bindClrInterface<T>(requireClrReference(offset as object | null), marker);
 }
-
-// CLR Regex \d operates on UTF-16 characters, excluding supplementary digits.
-const decimalDigit = '(?:(?=[\\u0000-\\uffff])\\p{Decimal_Number})';
-const oneDimIndex = new RegExp(`^\\[(-?${decimalDigit}+)\\]`, 'u');
-const multiDimIndex = new RegExp(`^\\[( ?-?${decimalDigit}+ ?(, ?-?${decimalDigit}+ ?)+)\\]`, 'u');
 
 /** Protocol-session browsing algorithms, shared with the native client transport. */
 export class BrowseEntry {
@@ -76,14 +75,41 @@ export class S7CommPlusProtocolBrowser {
   private typeInfoList: PObject[] = [];
   private dbInfoList: DatablockInfo[] | null = null;
   reset(): void { this.typeInfoList = []; this.dbInfoList = null; }
-  constructor(session: IS7CommPlusProtocolSession, private readonly values: Pick<PlcTagValueSession, 'readValues'>) {
-    this.requests = new S7CommPlusProtocolRequests(session);
+  invalidateSymbolMetadata(): void { this.reset(); }
+  constructor(private readonly session: IS7CommPlusProtocolSession, private readonly values: Pick<PlcTagValueSession, 'readValues'>) {
+    // The low-level C# browser interprets PLC return codes per Explore operation.
+    this.requests = new S7CommPlusProtocolRequests(session, false);
   }
   async getTypeInformation(exploreId: number): Promise<{ result: number; objList: PObject[] }> {
     const { result, response } = await this.requests.explore(exploreId, null, 1, 0);
-    return { result, objList: result === 0 ? response!.objects! : [] };
+    return { result, objList: result === 0 ? S7CommPlusProtocolBrowser.flattenTypeInfoExploreObjects(exploreId, response!.objects) : [] };
   }
-  async getListOfDatablocks(dbInfoList: DatablockInfo[] = []): Promise<{ result: number; dbInfoList: DatablockInfo[] }> {
+  private static flattenTypeInfoExploreObjects(exploreId: number, objects: PObject[] | null): PObject[] {
+    const flat: PObject[] = [];
+    function addTree(object: PObject): void {
+      if (!object) return;
+      flat.push(object);
+      for (const child of object.getObjects() ?? []) addTree(child);
+    }
+    for (const object of objects ?? []) {
+      if (object.classId === Ids.ClassOMSTypeInfoContainer) {
+        for (const child of object.getObjects()) addTree(child);
+      } else addTree(object);
+    }
+    return flat.sort((a, b) => Number(b.relationId === exploreId) - Number(a.relationId === exploreId));
+  }
+  static collectDatablockInfos(objects: Iterable<PObject | null> | null, target: DatablockInfo[]): void {
+    for (const object of objects ?? []) {
+      if (!object) continue;
+      if (isDatablock(object)) {
+        const name = object.getAttribute(Ids.ObjectVariableTypeName);
+        if (name instanceof ValueWString) target.push(Object.assign(new DatablockInfo(), {
+          dbName: name.getValue(), dbNumber: object.relationId & 0xffff, dbBlockRelid: object.relationId }));
+      }
+      this.collectDatablockInfos(object.getObjects(), target);
+    }
+  }
+  private exploreDatablocks(classId: number) {
     const request = new ExploreRequest(2);
     request.exploreId = Ids.NativeObjects_thePLCProgram_Rid; request.exploreRequestId = Ids.None;
     request.exploreChildsRecursive = 1; request.exploreParents = 0;
@@ -92,14 +118,30 @@ export class S7CommPlusProtocolBrowser {
     filter.addStructElement(Ids.FilterOperation, new ValueDInt(8));
     filter.addStructElement(Ids.AddressCount, new ValueUDInt(0));
     filter.addStructElement(Ids.Address, new ValueUDIntArray(Array(32).fill(0)));
-    filter.addStructElement(Ids.FilterValue, new ValueRID(Ids.DB_Class_Rid)); request.filterData = filter;
-    const { result, response } = await this.requests.sendExplore(request);
-    if (result !== 0) return { result, dbInfoList };
-    for (const object of response!.objects!) {
-      if (object.classId !== Ids.DB_Class_Rid || object.relationId >>> 16 !== 0x8a0e) continue;
-      const name = browseValue(object.getAttribute(Ids.ObjectVariableTypeName), ValueWString);
-      dbInfoList.push(Object.assign(new DatablockInfo(), { dbName: name.getValue(), dbNumber: object.relationId & 0xffff, dbBlockRelid: object.relationId }));
+    filter.addStructElement(Ids.FilterValue, new ValueRID(classId)); request.filterData = filter;
+    return this.requests.sendExplore(request);
+  }
+  private async collectTechnologyObjectDatablocks(dbInfoList: DatablockInfo[]): Promise<void> {
+    const { result, response } = await this.exploreDatablocks(Ids.TechnologyObjectDB_Class_Rid);
+    if (result !== 0 || !response || response.returnValue !== 0n) return;
+    const found: DatablockInfo[] = [];
+    S7CommPlusProtocolBrowser.collectDatablockInfos(response.objects, found);
+    const seen = new Set(dbInfoList.map(db => db.dbBlockRelid));
+    for (const db of found) {
+      if (!seen.has(db.dbBlockRelid)) dbInfoList.push(db);
+      seen.add(db.dbBlockRelid);
     }
+  }
+  async getListOfDatablocks(dbInfoList: DatablockInfo[] = []): Promise<{ result: number; dbInfoList: DatablockInfo[] }> {
+    const { result, response } = await this.exploreDatablocks(Ids.DB_Class_Rid);
+    if (result !== 0) return { result, dbInfoList };
+    S7CommPlusProtocolBrowser.collectDatablockInfos(response!.objects, dbInfoList);
+    if (!dbInfoList.length) {
+      // Older CPUs may return an empty result for the InstanceOf filter.
+      const all = await this.requests.explore(Ids.NativeObjects_thePLCProgram_Rid, [Ids.ObjectVariableTypeName, Ids.Block_BlockNumber]);
+      if (all.result !== 0) return { result: all.result, dbInfoList };
+      S7CommPlusProtocolBrowser.collectDatablockInfos(all.response!.objects, dbInfoList);
+    } else await this.collectTechnologyObjectDatablocks(dbInfoList);
     const read = await this.values.readValues(dbInfoList.filter(data => data.dbNumber > 0)
       .map(data => new ItemAddress(data.dbBlockRelid, Ids.DB_ValueActual, [1])));
     if (read.result !== 0) return { result: read.result, dbInfoList };
@@ -142,7 +184,7 @@ export class S7CommPlusProtocolBrowser {
     return level;
   }
   private calcAccessSeqFor1DimArray(symbol: { text: string }, varType: PVartypeListElement, varInfo: VarInfo): void {
-    const match = oneDimIndex.exec(requireClrArgument(symbol.text, 'input'));
+    const match = DriverRegex.singleDimensionArrayIndex().exec(requireClrArgument(symbol.text, 'input'));
     if (!match) symbolArgument("Expected a one-dimensional array index such as '[1]'.");
     this.parseSymbolLevel(symbol);
     const arrayIndex = tryParseInvariantInt32(match[1]);
@@ -158,7 +200,7 @@ export class S7CommPlusProtocolBrowser {
     if (varType.offsetInfoType!.hasRelation()) varInfo.accessSequence += '.1';
   }
   private calcAccessSeqForMDimArray(symbol: { text: string }, varType: PVartypeListElement, varInfo: VarInfo): void {
-    const match = multiDimIndex.exec(requireClrArgument(symbol.text, 'input'));
+    const match = DriverRegex.multiDimensionArrayIndex().exec(requireClrArgument(symbol.text, 'input'));
     if (!match) symbolArgument("Expected a multidimensional array index such as '[1,2]'.");
     this.parseSymbolLevel(symbol);
     const indexTexts = match[1].replaceAll(' ', '').split(',');
@@ -177,7 +219,7 @@ export class S7CommPlusProtocolBrowser {
       if (indexes[i] < 0 || indexes[i] >= counts[dimCount - i - 1])
         symbolRange('An array index is outside the PLC declaration bounds.');
     }
-    if (varType.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) {
+    if (S.hasAlignedArrayRows(varType.softdatatype)) {
       const remainder = counts[0] % 8;
       if (remainder !== 0) counts[0] = (counts[0] + 8 - remainder) >>> 0;
     }
@@ -204,8 +246,7 @@ export class S7CommPlusProtocolBrowser {
     if (offset.is1Dim() && !aggregate) this.calcAccessSeqFor1DimArray(symbol, type, info);
     if (offset.isMDim() && !aggregate) this.calcAccessSeqForMDimArray(symbol, type, info);
     if (offset.hasRelation()) {
-      if (!symbol.text && type.softdatatype === S.S7COMMP_SOFTDATATYPE_DTL) return S7CommPlusProtocolSymbols.createResolvedPlcTag(info, type, aggregate);
-      if (!symbol.text) return null;
+      if (!symbol.text) return S7CommPlusProtocolSymbols.createResolvedPlcTag(info, type, aggregate);
       return this.browsePlcTagBySymbol(arrayOffset<IOffsetInfoTypeRelation>(offset, offsetInfoTypeRelationInterface, 'IOffsetInfoType_Relation').getRelationId(), symbol, info);
     }
     return S7CommPlusProtocolSymbols.createResolvedPlcTag(info, type, aggregate);
@@ -234,14 +275,15 @@ export class S7CommPlusProtocolBrowser {
   }
   async browse(expandPrimitiveArrayElements = true): Promise<{ result: number; varInfoList: VarInfo[] }> {
     const vars = new Browser(expandPrimitiveArrayElements);
-    const explored = await this.requests.explore(Ids.NativeObjects_thePLCProgram_Rid,
-      [Ids.ObjectVariableTypeName, Ids.Block_BlockNumber, Ids.ASObjectES_Comment], 1, 0);
+    const attributes: number[] = [Ids.ObjectVariableTypeName, Ids.Block_BlockNumber];
+    if (!this.session.isPlaintextSession) attributes.push(Ids.ASObjectES_Comment);
+    const explored = await this.requests.explore(Ids.NativeObjects_thePLCProgram_Rid, attributes, 1, 0);
     if (explored.result !== 0) return { result: explored.result, varInfoList: [] };
-    const program = explored.response!.objects!.find(object => object.classId === Ids.PLCProgram_Class_Rid);
-    if (!program) missingExploreObject();
+    const program = explored.response?.objects?.find(object => object.classId === Ids.PLCProgram_Class_Rid);
+    if (!program || explored.response!.returnValue !== 0n) return { result: S7Consts.errCliFunctionRefused, varInfoList: [] };
     const exploreData: BrowseData[] = [];
     for (const object of program.getObjects()) {
-      if (object.classId !== Ids.DB_Class_Rid || object.relationId >>> 16 !== 0x8a0e) continue;
+      if (!isDatablock(object)) continue;
       const name = browseValue(object.getAttribute(Ids.ObjectVariableTypeName), ValueWString);
       const data = new BrowseData();
       data.dbBlockRelid = object.relationId;
@@ -266,12 +308,18 @@ export class S7CommPlusProtocolBrowser {
     vars.addBlockNode(NodeType.Root, 'MArea', Ids.NativeObjects_theMArea_Rid, 0x90030000);
     vars.addBlockNode(NodeType.Root, 'S7Timers', Ids.NativeObjects_theS7Timers_Rid, 0x90050000);
     vars.addBlockNode(NodeType.Root, 'S7Counters', Ids.NativeObjects_theS7Counters_Rid, 0x90060000);
-    const types = await this.getTypeInformation(Ids.ObjectOMSTypeInfoContainer);
+    const types = await this.requests.explore(Ids.ObjectOMSTypeInfoContainer, null, 1, 0);
     if (types.result !== 0) return { result: types.result, varInfoList: [] };
-    const container = types.objList.find(object => object.classId === Ids.ClassOMSTypeInfoContainer);
-    if (!container) missingExploreObject();
-    vars.setTypeInfoContainerObjects(container.getObjects());
+    const container = types.response?.objects?.find(object => object.classId === Ids.ClassOMSTypeInfoContainer);
+    if (!container) return { result: S7Consts.errCliFunctionRefused, varInfoList: [] };
+    const children = container.getObjects();
+    this.typeInfoList = [...children];
+    this.dbInfoList = exploreData.filter(data => data.dbBlockTiRelid !== 0).map(data => Object.assign(new DatablockInfo(), {
+      dbName: data.dbName!, dbNumber: data.dbNumber, dbBlockRelid: data.dbBlockRelid, dbBlockTiRelid: data.dbBlockTiRelid }));
+    vars.setTypeInfoContainerObjects(children);
     vars.buildTree(); vars.buildFlatList();
-    return { result: 0, varInfoList: vars.getVarInfoList()! };
+    const varInfoList = vars.getVarInfoList()!;
+    if (this.session.isPlaintextSession) for (const info of varInfoList) info.symbolCrc = 0;
+    return { result: 0, varInfoList };
   }
 }

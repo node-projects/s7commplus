@@ -1,7 +1,8 @@
 // Generated from C# Core request classes. Copyright (C) Thomas Wiens and DotNetProjects. LGPL-3.0-or-later.
 import { EOL } from 'node:os';
 import { Writer } from '../binary.js';
-import { Opcode, Functioncode, Datatype } from '../constants.js';
+import { Opcode, Functioncode, Datatype, Ids } from '../constants.js';
+import { ValueRID, ValueAID } from './primitive-values.js';
 import { qualifier } from '../protocol.js';
 import type { PValue } from './p-value.js';
 import type { IS7pSerialize } from './serialize.js';
@@ -155,6 +156,7 @@ export class GetVarSubstreamedRequest implements IS7pRequest {
   readonly functionCode = Functioncode.GetVarSubStreamed;
   inObjectId = 0;
   address = 0;
+  useOldFirmwareV2IntegrityFraming = false;
   constructor(public protocolVersion: number) {
     
   }
@@ -175,9 +177,31 @@ export class GetVarSubstreamedRequest implements IS7pRequest {
             buffer.u8(1); // Array size
             buffer.vlq(this.address);
 
+            // S7-1200 FW2.2 plaintext (TIA): ObjectQualifier uses a fixed UDInt KeyQualifier=1,
+            // omits the attribute-list terminator, then a fixed UInt32 integrity id (typically 0).
+            if (this.useOldFirmwareV2IntegrityFraming && this.protocolVersion == 2)
+            {
+                buffer.u32(Ids.ObjectQualifier);
+
+                buffer.vlq(Ids.ParentRID);
+                new ValueRID(0).serialize(buffer);
+
+                buffer.vlq(Ids.CompositionAID);
+                new ValueAID(0).serialize(buffer);
+
+                buffer.vlq(Ids.KeyQualifier);
+                buffer.u8(0); // flags
+                buffer.u8(Datatype.UDInt);
+                buffer.u32(1); // fixed (non-VLQ) KeyQualifier value used by FW2.2
+
+                // No 0x00 attribute-list terminator on this firmware path.
+                buffer.u32(this.withIntegrityId ? this.integrityId : 0);
+                return buffer.length - start;
+            }
+
             qualifier(buffer);
             // 2 Bytes unknown, decoded by the Wireshark S7CommPlus dissector as
-            // getvarsubstr.req_unknown1. Captured legacy V3 traffic uses 0x0001.
+            // getvarsubstr.req_unknown1. Captured legacy V3 and modern TLS V2 traffic uses 0x0001.
             buffer.u16(0x0001);
 
             if (this.withIntegrityId)

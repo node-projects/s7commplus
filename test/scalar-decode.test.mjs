@@ -31,9 +31,10 @@ test('compact collection reads retain native payloads, duplicate-key evaluation 
   for (const vector of cases) checkDecode(vector, true);
 });
 test('decoded floating arrays retain NaN wire bits through constructor copies and allow indexed mutation', () => {
-  const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'collectionDecode');
+  const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'floatValueBits');
   for (const name of ['Real', 'LReal']) {
-    const vector = cases.find(v => v.name === name && !v.fixedWidth && v.hex.endsWith('01') && !v.rejected);
+    const nan = name === 'Real' ? '7fc00001' : '7ff8000000000001';
+    const vector = cases.find(v => v.name === name && v.flags === 16 && !v.fixedWidth && v.hex.endsWith(nan) && !v.rejected);
     assert.ok(vector);
     const decoded = PValue.deserialize(new Reader(Buffer.from(vector.hex, 'hex')));
     assert.ok(Number.isNaN(decoded.getValue()[0]));

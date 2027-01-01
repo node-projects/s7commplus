@@ -21,7 +21,7 @@ for (const method of ['state', 'cycle', 'memory']) {
     for (const v of cases) {
       const label = `${method}/${v.mode}/${v.slot}/${v.valueName}`;
       const calls = [], requests = []; let index = 0;
-      const session = { sessionId: 1, receivedPdu: new Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
+      const session = { sessionId: 1, checkResponse: () => 0, receivedPdu: new Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
         const writer = new Writer(); request.serialize(writer); calls.push('send:' + writer.build().toString('hex'));
         requests.push({ objectId: request.inObjectId, address: request.address });
         const reply = v.replies[index++]; assert.ok(reply, label);

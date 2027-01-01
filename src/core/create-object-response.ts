@@ -24,6 +24,8 @@ export class CreateObjectResponse implements IS7pResponse {
     this.objectIds = [];
     for (let i = 0; i < this.objectIdCount; i++) this.objectIds.push(buffer.count());
     const prefix = buffer.offset - start;
+    // A VLQ integrity counter can also begin with the object marker 0xAB.
+    if ((this.transportFlags & 0x02) === 0) return prefix;
     const reference = { value: this.responseObject };
     try { return prefix + S7p.decodeObject(buffer, this.responseObject, false, 0, reference).length; }
     finally { this.responseObject = reference.value; }
@@ -34,7 +36,7 @@ export class CreateObjectResponse implements IS7pResponse {
       + tag('SequenceNumber', this.sequenceNumber) + tag('TransportFlags', this.transportFlags)
       + '<ResponseSet>' + EOL + tag('ReturnValue', this.returnValue) + tag('ObjectIdCount', this.objectIdCount)
       + this.objectIds!.map(id => tag('ObjectId', id)).join('')
-      + tag('ResponseObject', this.responseObject!.toString()) + '</ResponseSet>' + EOL + '</CreateObjectResponse>' + EOL;
+      + tag('ResponseObject', this.responseObject?.toString() ?? '') + '</ResponseSet>' + EOL + '</CreateObjectResponse>' + EOL;
   }
   static deserializeFromPdu(pdu: Reader): CreateObjectResponse | null {
     const version = S7p.decodeByte(pdu).value, opcode = S7p.decodeByte(pdu).value;

@@ -23,6 +23,7 @@ export class S7CommPlusAlarm {
   alarmTexts: S7CommPlusAlarmTexts | null = null;
   alarmTextsByLanguage: ReadonlyMap<number, S7CommPlusAlarmTexts> = new Map();
   hmiInfo: S7CommPlusAlarmHmiInfo | null = null;
+  alarmClassName = '';
   stateChange: S7CommPlusAlarmStateChange | null = null;
   toString(): string {
     if (this.objectVariableTypeName === null || this.hmiInfo === null || this.stateChange === null) throw new TypeError('Alarm metadata is null');
@@ -31,13 +32,16 @@ export class S7CommPlusAlarm {
       + tag('SourceRelationId', this.sourceRelationId) + tag('SourceAlarmId', this.sourceAlarmId) + tag('AllStatesInfo', this.allStatesInfo)
       + tag('AlarmDomain', this.alarmDomain) + tag('MessageType', this.messageType)
       + tag('MessageTypeName', SiemensOmsEnumNames.alarmMessageTypeName(this.messageType))
+      + tag('AlarmClassName', this.alarmClassName.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;'))
       + '<HmiInfo>' + EOL + this.hmiInfo.toString() + '</HmiInfo>' + EOL
       + '<StateChange>' + EOL + this.stateChange.toString() + '</StateChange>' + EOL + tag('SequenceCounter', this.sequenceCounter);
     text += this.alarmTexts === null ? '<AlarmTexts></AlarmTexts>' + EOL : '<AlarmTexts>' + EOL + this.alarmTexts.toString() + '</AlarmTexts>' + EOL;
     return text + '</S7CommPlusAlarm>' + EOL;
   }
   static fromNotificationObject(pobj: PObject, alarmtextsLanguageId: number,
-    textListResolver: ((name: string, value: bigint, languageId: number) => string | null) | null = null): S7CommPlusAlarm | null {
+    textListResolver: (((name: string, value: bigint, languageId: number) => string | null) &
+      { languageIds?: Iterable<number> }) | null = null): S7CommPlusAlarm | null {
     const attribute = <T>(id: number, type: abstract new (...args: any[]) => T): T => {
       const value = pobj.getAttribute(id);
       if (!(value instanceof type)) throw new TypeError(`Unexpected alarm attribute type for ${id}`);
@@ -55,6 +59,8 @@ export class S7CommPlusAlarm {
     if (daiId === 0) return null;
     dai.stateChange = S7CommPlusAlarmStateChange.fromValueStruct(attribute(daiId, ValueStruct)); dai.stateChange.subtypeId = daiId;
     const texts = S7CommPlusAlarmTexts.fromNotificationBlobAllLanguages(attribute(Ids.DAI_AlarmTexts_Rid, ValueBlobSparseArray));
+    if (alarmtextsLanguageId > 0) S7CommPlusAlarmTexts.addInvariantTranslations(texts, [alarmtextsLanguageId]);
+    if (textListResolver?.languageIds) S7CommPlusAlarmTexts.addInvariantTranslations(texts, textListResolver.languageIds);
     for (const alarmTexts of texts.values()) alarmTexts.applyAssociatedValues(dai.stateChange.associatedValues, textListResolver);
     dai.alarmTextsByLanguage = texts;
     if (alarmtextsLanguageId === 0) dai.alarmTexts = S7CommPlusAlarmTexts.firstOrEmpty(texts);

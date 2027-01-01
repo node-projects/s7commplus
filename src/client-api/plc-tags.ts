@@ -11,7 +11,7 @@ import * as Strings from './string-plc-tags.js';
 const Tags = { ...Primitive, ...Special, ...Time, ...DateTags, ...Strings };
 
 export class PlcTags extends PlcTagOperations {
-  static tagFactory(name: string, address: ItemAddress, softdatatype: number, is1Dim = false): PlcTag | null {
+  static tagFactory(name: string, address: ItemAddress, softdatatype: number, is1Dim = false, maxStringLength = 0): PlcTag | null {
     switch (softdatatype) {
       case Softdatatype.S7COMMP_SOFTDATATYPE_BOOL:
       if (is1Dim)
@@ -56,9 +56,10 @@ export class PlcTags extends PlcTagOperations {
         return new Tags.PlcTagDateAndTimeArray(name, address, softdatatype);
         return new Tags.PlcTagDateAndTime(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_STRING:
+      const stringMaxLength = Number.isInteger(maxStringLength) && maxStringLength > 0 && maxStringLength <= 255 ? maxStringLength : 254;
       if (is1Dim)
-        return new Tags.PlcTagStringArray(name, address, softdatatype);
-        return new Tags.PlcTagString(name, address, softdatatype);
+        return new Tags.PlcTagStringArray(name, address, softdatatype, stringMaxLength);
+        return new Tags.PlcTagString(name, address, softdatatype, stringMaxLength);
       case Softdatatype.S7COMMP_SOFTDATATYPE_POINTER:
         return new Tags.PlcTagPointer(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_ANY:
@@ -67,6 +68,9 @@ export class PlcTags extends PlcTagOperations {
         return new Tags.PlcTagUInt(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_BLOCKFC:
         return new Tags.PlcTagUInt(name, address, softdatatype);
+      case Softdatatype.S7COMMP_SOFTDATATYPE_STRUCT:
+      case Softdatatype.S7COMMP_SOFTDATATYPE_BLOCKUDT:
+        return new Tags.PlcTagStruct(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_COUNTER:
         return new Tags.PlcTagUInt(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_TIMER:
@@ -102,7 +106,8 @@ export class PlcTags extends PlcTagOperations {
       case Softdatatype.S7COMMP_SOFTDATATYPE_WCHAR:
         return new Tags.PlcTagWChar(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_WSTRING:
-        return new Tags.PlcTagWString(name, address, softdatatype);
+      const wstringMaxLength = Number.isInteger(maxStringLength) && maxStringLength > 0 && maxStringLength <= 65535 ? maxStringLength : 254;
+        return new Tags.PlcTagWString(name, address, softdatatype, wstringMaxLength);
       case Softdatatype.S7COMMP_SOFTDATATYPE_LTIME:
         return new Tags.PlcTagLTime(name, address, softdatatype);
       case Softdatatype.S7COMMP_SOFTDATATYPE_LTOD:

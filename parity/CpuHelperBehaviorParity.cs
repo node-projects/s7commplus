@@ -144,7 +144,7 @@ internal static class CpuHelperBehaviorParity
             "bothErrors", "unsupportedTotal", "unsupportedUsed", "nanTotal", "nanUsed" })
         foreach (var initialError in new[] { 0, 41 })
         foreach (var collection in new[] { "seeded", "null", "reject" }) {
-            var session = new TisTraceParity.Session(); var replies = new List<object>(); var index = 0;
+            var session = new TisTraceParity.Session { CheckResult = 0 }; var replies = new List<object>(); var index = 0;
             session.OnRequest = request => {
                 int slot = index++;
                 bool failed = mode == "bothErrors" || mode == "sendErrorTotal" && slot == 0 || mode == "sendErrorUsed" && slot == 1;
@@ -239,7 +239,7 @@ internal static class CpuHelperBehaviorParity
         foreach (var method in new[] { "ReadRequiredCycleTime", "ReadOptionalMemorySize" })
         foreach (var mode in new[] { "sendError", "unsupported", "normal", "negative", "nan", "above64" })
         foreach (var address in new[] { -1, 65536, 65543 }) {
-            var session = new TisTraceParity.Session(); var replies = new List<object>();
+            var session = new TisTraceParity.Session { CheckResult = 0 }; var replies = new List<object>();
             PValue value = mode == "unsupported" ? new ValueBool(true) : mode == "nan" ? new ValueLReal(double.NaN)
                 : mode == "above64" ? new ValueLReal(9223372036854775808.0) : new ValueDInt(mode == "negative" ? -1500 : 1500);
             session.OnRequest = request => {

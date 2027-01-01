@@ -23,6 +23,14 @@ export class S7CommPlusAlarmTexts {
   additionalText9 = '';
   unknownValue1 = 0;
   unknownValue2 = 0;
+  static addInvariantTranslations(texts: Map<number, S7CommPlusAlarmTexts>, languages: Iterable<number>): void {
+    const template = texts.get(127) ?? texts.get(0);
+    if (!template) return;
+    for (const languageId of languages) {
+      if (languageId <= 0 || texts.has(languageId)) continue;
+      texts.set(languageId, Object.assign(new S7CommPlusAlarmTexts(), template, { languageId }));
+    }
+  }
   static fromNotificationBlob(blob: ValueBlobSparseArray, languageId: number): S7CommPlusAlarmTexts {
     const languages = this.fromNotificationBlobAllLanguages(blob);
     const found = languages.get(languageId); if (found) return found;

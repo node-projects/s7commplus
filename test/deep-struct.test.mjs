@@ -50,7 +50,7 @@ test('exported compatibility decoder preserves complete deep C# struct layouts',
 
 test('compatibility struct decoding retains C# truncated and duplicate diagnostics, cursors and output', () => {
   const cases = vectors.filter(v => v.kind === 'deepStruct' || v.kind === 'structDecode');
-  assert.equal(cases.length, 555);
+  assert.equal(cases.length, 645);
   for (const v of cases) {
     const reader = new Reader(Buffer.from(v.hex, 'hex'));
     let encoded = null, error;

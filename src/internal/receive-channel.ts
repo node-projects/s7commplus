@@ -6,7 +6,7 @@ export class ReceivedS7PlusPdu {
   constructor(readonly pdu: Reader | null, readonly errorCode = 0) {}
 }
 
-/** Async FIFO replaces Channel<ReceivedS7PlusPdu> and its blocking reader. */
+/** Async equivalent of S7CommPlusReceiveQueue<ReceivedS7PlusPdu>. */
 export class S7CommPlusReceiveChannel {
   private queue: ReceivedS7PlusPdu[] = [];
   private waiters: ((received: ReceivedS7PlusPdu) => void)[] = [];
@@ -31,8 +31,14 @@ export class S7CommPlusReceiveChannel {
       this.waiters.push(finish);
     });
   }
-  close(errorCode: number = S7Consts.errTCPNotConnected): void {
-    this.closed = true; this.queue = [];
+  complete(errorCode: number = S7Consts.errTCPNotConnected): void {
+    // Completion stops writers but leaves any final replies available to readers.
+    this.closed = true;
     for (const finish of [...this.waiters]) finish(new ReceivedS7PlusPdu(null, errorCode));
+  }
+  close(errorCode: number = S7Consts.errTCPNotConnected): void {
+    // A dispatcher reset explicitly discards the old session's pending replies.
+    this.complete(errorCode);
+    this.queue = [];
   }
 }

@@ -12,7 +12,7 @@ function variable(v) {
       ? [new S7CommPlusArrayDimension(-2, 2), new S7CommPlusArrayDimension(5, 5)] : [new S7CommPlusArrayDimension(5, 5)] });
 }
 test('resolved aggregate tags match C# types, padding, relation selectors and CRC omission', () => {
-  const cases = vectors.filter(v => v.kind === 'resolvedArray'); assert.equal(cases.length, 10);
+  const cases = vectors.filter(v => v.kind === 'resolvedArray'); assert.equal(cases.length, 12);
   for (const Helper of [Symbols, Session]) for (const v of cases) {
     const tag = Helper.createResolvedPlcTag(variable(v));
     assert.equal(className(tag), v.className); assert.equal(tag.address.symbolCrc, v.crc);
@@ -20,7 +20,7 @@ test('resolved aggregate tags match C# types, padding, relation selectors and CR
   }
 });
 test('indexed aggregate symbols match C# bounds, index syntax and physical addresses', () => {
-  const cases = vectors.filter(v => v.kind === 'resolvedElement'); assert.equal(cases.length, 160);
+  const cases = vectors.filter(v => v.kind === 'resolvedElement'); assert.equal(cases.length, 192);
   for (const Helper of [Symbols, Session]) for (const v of cases) {
     const { resolved, tag } = Helper.tryCreateResolvedPrimitiveArrayElement(variable(v), `DB.Values[${v.indices}]`, v.indices);
     assert.deepEqual({ resolved, className: className(tag), address: tag?.address.getAccessString() ?? null, crc: tag?.address.symbolCrc ?? null },
@@ -28,7 +28,7 @@ test('indexed aggregate symbols match C# bounds, index syntax and physical addre
   }
 });
 test('type metadata and retained browse metadata produce the same C# aggregate element access IDs', () => {
-  const cases = vectors.filter(v => v.kind === 'aggregateAccessIds'); assert.equal(cases.length, 10);
+  const cases = vectors.filter(v => v.kind === 'aggregateAccessIds'); assert.equal(cases.length, 12);
   for (const v of cases) {
     const type = Object.assign(new PVartypeListElement(), { softdatatype: v.datatype, offsetInfoType: v.multidimensional
       ? Object.assign(new POffsetInfoTypeArrayMDim(), { arrayElementCount: 10, mdimArrayElementCount: [5, 2, 0, 0, 0, 0] })

@@ -1,6 +1,6 @@
 // Port of Internal/S7CommPlusErrorClassifier.cs. LGPL-3.0-or-later.
 import { S7Consts, errorText } from '../net/errors.js';
-import { S7CommPlusException, S7CommPlusLegitimationException, S7CommPlusTisWatchUnavailableException, S7CommPlusConnectionException } from '../exceptions.js';
+import { S7CommPlusException, S7CommPlusLegitimationException, S7CommPlusTisWatchUnavailableException, S7CommPlusConnectionException, S7CommPlusMetadataUnavailableException } from '../exceptions.js';
 
 export class S7CommPlusErrorClassifier {
   static createException(operation: string | null, endpoint: string, errorCode: number, detail?: string | null): S7CommPlusException {
@@ -10,7 +10,13 @@ export class S7CommPlusErrorClassifier {
     return this.createTypedException(operation, endpoint, errorCode, message);
   }
   private static createTypedException(operation: string | null, endpoint: string, errorCode: number, message: string): S7CommPlusException {
-    if (operation === 'Legitimate') return new S7CommPlusLegitimationException(operation, endpoint, errorCode, this.isTransient(errorCode), message);
+    if (errorCode === S7Consts.errS7CommPlusMetadataUnavailable)
+      return new S7CommPlusMetadataUnavailableException(operation, endpoint, message);
+    if (operation === 'Legitimate' || errorCode === S7Consts.errCliNeedPassword
+      || errorCode === S7Consts.errCliInvalidPassword || errorCode === S7Consts.errCliAccessDenied) {
+      message += ' Check the CPU access protection and the configured username/password and permissions. Reconnecting with unchanged credentials will not resolve an access rejection.';
+      return new S7CommPlusLegitimationException(operation, endpoint, errorCode, this.isTransient(errorCode), message);
+    }
     if (this.isTisWatchCreateRejection(operation, errorCode)) {
       message += ' The PLC rejected opening the TIS online block view. Known causes are a block/view that is already watched by TIA or a stale CPU-side watch job; for FBs it can also mean the trigger needs a more specific instance/call path.';
       return new S7CommPlusTisWatchUnavailableException(operation, endpoint, errorCode, this.isTransient(errorCode), message);

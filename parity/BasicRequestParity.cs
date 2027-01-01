@@ -14,6 +14,7 @@ internal static class BasicRequestParity
                 new DeleteObjectRequest(version) { DeleteObjectId = sample },
                 new GetVariableRequest(version) { InObjectId = sample, Address = sample, TransportFlags = 0x74 },
                 new GetVarSubstreamedRequest(version) { InObjectId = sample, Address = unchecked((ushort)sample), TransportFlags = 0x74 },
+                new GetVarSubstreamedRequest(version) { InObjectId = sample, Address = unchecked((ushort)sample), TransportFlags = 0x74, UseOldFirmwareV2IntegrityFraming = true },
                 new SetVariableRequest(version) { InObjectId = sample, Address = sample, Value = new ValueDInt(unchecked((int)sample)), TransportFlags = 0x74 }
             }) {
                 request.SessionId = sample; request.SequenceNumber = sequence;
@@ -21,6 +22,7 @@ internal static class BasicRequestParity
                 using var stream = new MemoryStream();
                 var length = request.Serialize(stream);
                 yield return new { kind = "basicRequest", input = request.GetType().Name, sample, sequence, version, integrity,
+                    oldFraming = request is GetVarSubstreamedRequest streamed && streamed.UseOldFirmwareV2IntegrityFraming,
                     hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant(), length,
                     diagnostic = request.ToString().Replace("\r\n", "\n") };
             }

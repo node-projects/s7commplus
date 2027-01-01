@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
-import { ItemAddress, Reader, Writer, GetMultiVariablesRequest, ValueBlob, ValueDInt, ValueInt, Opcode } from '../dist/index.js';
+import { ItemAddress, Reader, Writer, GetMultiVariablesRequest, SetMultiVariablesRequest, ValueBlob, ValueDInt, ValueInt, Opcode } from '../dist/index.js';
 import { S7Consts } from '../dist/net/errors.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url), 'utf8'));
@@ -19,7 +19,7 @@ test('protected V2 requests promote to V3 and oversized sends return the actual 
       assert.equal(protocolVersion, 3); assert.equal(payload.length, vector.size);
       return send(payload, protocolVersion, reportFailure);
     };
-    const request = new GetMultiVariablesRequest(2);
+    const request = new SetMultiVariablesRequest(2);
     request.serialize = writer => { writer.bytes(Buffer.alloc(vector.size)); return vector.size; };
     try {
       const result = waiting ? await session.sendFunctionAndWait(request) : await session.sendFunction(request);
@@ -85,6 +85,19 @@ test('read batch measurement matches C# and restores identifiers even when seria
   assert.deepEqual([request.sessionId, request.sequenceNumber, request.integrityId], [42, 17, 128]);
 });
 
+test('logical read batches match C# across TPDU and 16-bit payload boundaries', () => {
+  const cases = vectors.filter(vector => vector.kind === 'logicalReadBatch');
+  assert.equal(cases.length, 6);
+  for (const vector of cases) {
+    const addresses = new Array(vector.count).fill(new ItemAddress(vector.address));
+    const request = NativeProtocolSession.createReadRequestBatch(addresses, 0, vector.count, vector.plaintext);
+    assert.equal(request.addressList.length, vector.itemCount);
+    assert.equal(request.withIntegrityId, !vector.plaintext);
+    assert.equal(request.omitSymbolCrc, vector.plaintext);
+    assert.equal(NativeProtocolSession.getSerializedRequestLengthForBatching(request), vector.serializedLength);
+  }
+});
+
 function response(request, body, returnValue = 0n) {
   return new Reader(new Writer().u8(request.protocolVersion).u8(Opcode.Response).u16(0).u16(request.functionCode).u16(0)
     .u16(request.sequenceNumber).u8(0x34).vlq(returnValue, 64).bytes(body.build()).build());
@@ -97,10 +110,8 @@ function fixture(handle) {
   return { session, calls };
 }
 
-test('native reads use frame-size batches and preserve partial item errors and unreturned slots', async () => {
+test('native reads use negotiated item limits and preserve partial item errors and unreturned slots', async () => {
   const addresses = Array.from({ length: 5 }, (_, i) => new ItemAddress(`8A0E${(i + 1).toString(16).padStart(4, '0')}.1.7F.80.FFFFFFFF`));
-  const measure = new GetMultiVariablesRequest(2); measure.addressList = addresses.slice(0, 2);
-  const limit = NativeProtocolSession.getSerializedRequestLengthForBatching(measure);
   const { session, calls } = fixture((request, call) => {
     const body = new Writer();
     if (call !== 2) { body.vlq(1); new ValueDInt(call).serialize(body); }
@@ -109,12 +120,59 @@ test('native reads use frame-size batches and preserve partial item errors and u
     body.u8(0).vlq(request.sequenceNumber + request.integrityId);
     return response(request, body, 1n);
   });
-  session.getSingleFramePayloadLimit = () => limit;
-  session.communicationResources.tagsPerReadRequestMax = 20;
+  session.getSingleFramePayloadLimit = () => 1;
+  session.communicationResources.tagsPerReadRequestMax = 2;
   const result = await session.readValues(addresses);
   assert.equal(result.result, 0); assert.deepEqual(calls.map(request => request.addressList.length), [2, 2, 1]);
   assert.deepEqual(result.values.map(value => value?.getValue() ?? null), [1, null, null, null, 3]);
   assert.deepEqual(result.errors, [0n, 0x1234n, 0xffffffffffffffffn, 0x1234n, 0n]);
+});
+
+test('PLC write rejection without per-item details returns a function error and clears stale diagnostics', async () => {
+  const { session } = fixture(request => response(request, new Writer().u8(0).vlq(request.sequenceNumber + request.integrityId), 0x8123n));
+  const reply = await session.writeValues([ItemAddress.datablock(1, 2)], [new ValueDInt(7)]);
+  assert.equal(reply.result, S7Consts.errCliFunctionRefused);
+  assert.equal(session.lastErrorDetail, 'PLC rejected SetMultiVariables with return value 0x0000000000008123.');
+  await session.writeValues([], []);
+  assert.equal(session.lastErrorDetail, '');
+});
+
+test('a bulk read refills on out-of-order completion and returns values in input order', async () => {
+  const calls = [];
+  const session = new NativeProtocolSession({
+    sessionId: 42, readTimeout: 100, disconnect() {},
+    exchange: request => new Promise(resolve => {
+      const body = new Writer().vlq(1);
+      new ValueDInt(100 + calls.length).serialize(body);
+      const pdu = response(request, body.u8(0).u8(0).vlq(request.sequenceNumber + request.integrityId));
+      calls.push(() => resolve(pdu));
+    }),
+  });
+  session.readPipelineDepth = 2;
+  session.communicationResources.tagsPerReadRequestMax = 1;
+  const read = session.readValues([1, 2, 3].map(id => ItemAddress.datablock(1, id)));
+  assert.equal(calls.length, 2);
+  calls[1]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 3);
+  calls[2](); calls[0]();
+  const reply = await read;
+  assert.equal(reply.result, 0);
+  assert.deepEqual(reply.values.map(value => value.getValue()), [100, 101, 102]);
+  assert.deepEqual(reply.errors, [0n, 0n, 0n]);
+});
+
+test('pipeline rejects wrong integrity and closes the transport before returning', async () => {
+  let closed = false;
+  const session = new NativeProtocolSession({
+    sessionId: 42, readTimeout: 100, disconnect() { closed = true; },
+    async exchange(request) { return response(request, new Writer().u8(0).u8(0).vlq(9999)); },
+  });
+  session.readPipelineDepth = 2;
+  session.communicationResources.tagsPerReadRequestMax = 1;
+  const reply = await session.readValues([1, 2].map(id => ItemAddress.datablock(1, id)));
+  assert.equal(reply.result, S7Consts.errIsoInvalidPDU);
+  assert.equal(closed, true);
 });
 
 test('native writes allow individually oversized blobs and retain global item positions across partial failures', async () => {

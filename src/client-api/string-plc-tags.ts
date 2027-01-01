@@ -1,10 +1,10 @@
 // Port of CHAR and STRING in ClientApi/PlcTag.cs. LGPL-3.0-or-later.
 import { requireClrReference } from '../internal/clr-reference.js';
-import { readClrArrayElement, throwClrIndexOutOfRange } from '../internal/clr-array.js';
+import { readClrArrayElement } from '../internal/clr-array.js';
 import { PlcTag } from './plc-tag.js';
 import { ItemAddress } from '../address.js';
 import { ValueUSInt, ValueUSIntArray } from '../core/primitive-values.js';
-import { encodeText, decodeText, decodeTextRange } from '../internal/text-encoding.js';
+import { encodedByteCount, encodeText, decodeText, decodeTextRange } from '../internal/text-encoding.js';
 
 function lengthError(maxLength: number): never {
   throw Object.assign(new RangeError(`String is longer than the allowed max. length of ${maxLength} (Parameter 'Value')`),
@@ -40,6 +40,7 @@ export class PlcTagChar extends PlcTag {
 }
 
 export class PlcTagString extends PlcTag {
+  override getMaxStringLength(): number { return this.maxLength; }
   protected override valueType = 'string';
   private storedValue: string | null = null;
   private encoding: string | null = 'ISO-8859-1';
@@ -49,7 +50,7 @@ export class PlcTagString extends PlcTag {
   }
   get value(): string | null { return this.storedValue; }
   set value(value: string | null) {
-    if (requireClrReference(value).length > this.maxLength) lengthError(this.maxLength);
+    if (encodedByteCount(value, this.encoding) > this.maxLength) lengthError(this.maxLength);
     this.storedValue = value;
   }
   processReadResult(valueObj: unknown, error: bigint): void {
@@ -63,9 +64,10 @@ export class PlcTagString extends PlcTag {
   }
   getWriteValue(): ValueUSIntArray {
     const encoded = encodeText(this.value, this.encoding);
+    if (encoded.length > this.maxLength) throw Object.assign(new RangeError("Encoded string exceeds its declared byte capacity. (Parameter 'Value')"),
+      { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
     const bytes = new Array<number>(this.maxLength + 2).fill(0); bytes[0] = this.maxLength; bytes[1] = encoded.length & 255;
     for (let i = 0; i < encoded.length; i++) {
-      if (i + 2 >= bytes.length) throwClrIndexOutOfRange();
       bytes[i + 2] = encoded[i];
     }
     return new ValueUSIntArray(bytes);
@@ -75,6 +77,7 @@ export class PlcTagString extends PlcTag {
 }
 
 export class PlcTagStringArray extends PlcTag {
+  override getMaxStringLength(): number { return this.maxLength; }
   protected override valueType = 'string';
   protected override valueIsArray = true;
   private storedValue: (string | null)[] | null = null;
@@ -86,7 +89,7 @@ export class PlcTagStringArray extends PlcTag {
   get value(): (string | null)[] | null { return this.storedValue; }
   set value(value: (string | null)[] | null) {
     for (const item of requireClrReference(value)) {
-      if (requireClrReference(item).length > this.maxLength) lengthError(this.maxLength);
+      if (encodedByteCount(item, this.encoding) > this.maxLength) lengthError(this.maxLength);
     }
     this.storedValue = value;
   }
@@ -108,10 +111,11 @@ export class PlcTagStringArray extends PlcTag {
     const bytes: number[] = [];
     for (const item of requireClrReference(this.value)) {
       const encoded = encodeText(item, this.encoding);
+      if (encoded.length > this.maxLength) throw Object.assign(new RangeError("Encoded string array element exceeds its declared byte capacity. (Parameter 'Value')"),
+        { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
       const storage = new Array<number>(this.maxLength + 2).fill(0);
       storage[0] = this.maxLength; storage[1] = encoded.length & 255;
       for (let i = 0; i < encoded.length; i++) {
-        if (i + 2 >= storage.length) throwClrIndexOutOfRange();
         storage[i + 2] = encoded[i];
       }
       bytes.push(...storage);

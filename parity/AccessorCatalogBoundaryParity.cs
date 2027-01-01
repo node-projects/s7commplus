@@ -31,6 +31,9 @@ internal static class AccessorCatalogBoundaryParity
             writer.Write(addressCount);
             if (addressCount == 1) writer.Write(2u);
             writer.Write(elementCount);
+            if (version >= 3) writer.Write(11);
+            if (version >= 4) writer.Write(0);
+            if (version >= 5) { writer.Write(1); writer.Write(-3); writer.Write(4u); }
         }
         return stream.ToArray();
     }
@@ -61,7 +64,7 @@ internal static class AccessorCatalogBoundaryParity
 
     internal static IEnumerable<object> Generate()
     {
-        foreach (var version in new[] { 1, 2 })
+        foreach (var version in new[] { 1, 2, 3, 4, 5 })
         {
             var valid = Build(version);
             yield return Observe($"v{version}", valid);
@@ -84,7 +87,19 @@ internal static class AccessorCatalogBoundaryParity
             yield return Observe($"elements-{count}", Build(elementCount: count));
         }
         foreach (var count in new[] { -1, 4097, int.MaxValue }) yield return Observe($"address-{count}", Build(addressCount: count));
-        foreach (var version in new[] { -1, 0, 3, int.MaxValue }) yield return Observe($"version-{version}", Build(version));
+        foreach (var version in new[] { -1, 0, 6, int.MaxValue }) yield return Observe($"version-{version}", Build(version));
+        foreach (var value in new[] { -1, 7, int.MaxValue })
+        {
+            var bytes = Build(5);
+            BitConverter.GetBytes(value).CopyTo(bytes, bytes.Length - 16);
+            yield return Observe($"invalid-dimension-count-{value}", bytes);
+            bytes = Build(5);
+            BitConverter.GetBytes(value).CopyTo(bytes, bytes.Length - 12);
+            yield return Observe($"invalid-declaration-count-{value}", bytes);
+        }
+        var emptyDeclaration = Build(5);
+        BitConverter.GetBytes(0).CopyTo(emptyDeclaration, emptyDeclaration.Length - 4);
+        yield return Observe("empty-array-declaration", emptyDeclaration);
         yield return Observe("hash-mismatch", Build(), "other");
         // Mutate only the four-byte string count or bytes, leaving the actual C# parser authoritative.
         foreach (var count in new[] { -1, 4194305, int.MaxValue })

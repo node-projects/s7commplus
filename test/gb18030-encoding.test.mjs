@@ -61,6 +61,8 @@ test('GB18030 scalar and array STRING tags count encoded bytes and retain fixed 
   const array = new PlcTagStringArray('Test', new ItemAddress(), 123, 64); array.setStringEncoding('gb18030'); array.value = [input, input];
   const arrayWire = array.getWriteValue(); assert.equal(arrayWire.getValue().length, 132);
   array.processReadResult(arrayWire, 0n); assert.deepEqual(array.value.map(units), [vector.decodedUnits, vector.decodedUnits]);
-  const short = new PlcTagString('Short', new ItemAddress(), 123, 4); short.setStringEncoding('gb18030'); short.value = '😀A';
-  assert.throws(() => short.getWriteValue(), RangeError);
+  const short = new PlcTagString('Short', new ItemAddress(), 123, 4); short.setStringEncoding('gb18030');
+  short.value = '😀'; assert.equal(short.getWriteValue().getValue()[1], 4);
+  assert.throws(() => { short.value = '😀A'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
+  assert.equal(short.value, '😀');
 });

@@ -37,9 +37,20 @@ function resolve(name: string | null): Encoding {
     }
   }
 }
+/** Encoding.GetByteCount(string) uses a different null argument name from GetBytes for ASCII and UTF-8. */
+export function encodedByteCount(value: string | null, name: string | null): number {
+  const encoding = resolve(name);
+  value = requireClrArgument(value, encoding === 'ascii' || encoding === 'utf8' ? 'chars' : 's');
+  if (encoding === 'ascii' || encoding === 'latin1') return value.length;
+  if (encoding === 'utf8') return Buffer.byteLength(value, 'utf8');
+  if (encoding === 'utf16le' || encoding === 'utf16be') return value.length * 2;
+  return encodeResolved(value, encoding).length;
+}
 export function encodeText(value: string | null, name: string | null): Buffer {
   const encoding = resolve(name);
-  value = requireClrArgument(value, 's');
+  return encodeResolved(requireClrArgument(value, 's'), encoding);
+}
+function encodeResolved(value: string, encoding: Encoding): Buffer {
   if (encoding === 'utf7') return utf7Encoding.getBytes(value);
   if (encoding instanceof DbcsEncoding) return encoding.getBytes(value);
   if (encoding instanceof Gb18030Encoding) return encoding.getBytes(value);

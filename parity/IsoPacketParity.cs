@@ -24,6 +24,12 @@ internal static class IsoPacketParity
     {
         var socketField = typeof(S7Client).GetField("Socket", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var receive = typeof(S7Client).GetMethod("RecvIsoPacket", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        (int length, int error) Receive(S7Client client)
+        {
+            object[] args = [0];
+            var length = (int)receive.Invoke(client, args)!;
+            return (length, (int)args[0]);
+        }
         var pduField = typeof(S7Client).GetField("PDU", BindingFlags.Instance | BindingFlags.NonPublic)!;
         foreach (var size in new[] { 0, 1, 959, 960, 961, 1921, 5000 })
         {
@@ -36,9 +42,9 @@ internal static class IsoPacketParity
         {
             var bytes = Convert.FromHexString(header + "314253");
             using var transport = new MemoryTransport(bytes); using var client = new S7Client(); socketField.SetValue(client, transport);
-            var length = (int)receive.Invoke(client, null)!;
+            var (length, result) = Receive(client);
             var pdu = (byte[])pduField.GetValue(client)!;
-            yield return new { kind = "s7ClientHeaderAcceptance", hex = Convert.ToHexString(bytes).ToLowerInvariant(), result = client.LastError(),
+            yield return new { kind = "s7ClientHeaderAcceptance", hex = Convert.ToHexString(bytes).ToLowerInvariant(), result,
                 payload = length > 0 ? Convert.ToHexString(pdu[7..length]).ToLowerInvariant() : null };
         }
         foreach (var parameter in Enumerable.Range(0, 15))
@@ -55,7 +61,7 @@ internal static class IsoPacketParity
         {
             using var transport = new MemoryTransport([]); using var client = new S7Client(); socketField.SetValue(client, transport);
             var bytes = Enumerable.Range(0, size).Select(i => (byte)i).ToArray();
-            var method = typeof(S7Client).GetMethod("SendIsoPacket", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var method = typeof(S7Client).GetMethod("SendIsoPacket", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(byte[])])!;
             var result = (int)method.Invoke(client, [bytes])!;
             yield return new { kind = "s7ClientSend", size, result, lastError = client.LastError(), hex = Convert.ToHexString(transport.Sent).ToLowerInvariant() };
         }
@@ -76,14 +82,13 @@ internal static class IsoPacketParity
                 .SelectMany(_ => new byte[] { 3, 0, 0, 7, 2, 0xf0, 0 }).ToArray() : packet[..prefixSize];
             using var transport = new MemoryTransport(prefix);
             using var client = new S7Client(); socketField.SetValue(client, transport);
-            var firstLength = (int)receive.Invoke(client, null)!;
-            var firstResult = client._LastError;
-            transport.ResetInput(packet); client._LastError = 0; // ReceiveLoop starts each iteration this way.
-            var secondLength = (int)receive.Invoke(client, null)!;
+            var (firstLength, firstResult) = Receive(client);
+            transport.ResetInput(packet);
+            var (secondLength, result) = Receive(client);
             var pdu = (byte[])pduField.GetValue(client)!;
             yield return new { kind = "isoReceiveTimeout", prefixSize, prefixHex = Convert.ToHexString(prefix).ToLowerInvariant(),
                 nextHex = Convert.ToHexString(packet).ToLowerInvariant(), firstLength, firstResult,
-                result = client._LastError, payload = Convert.ToHexString(pdu[7..secondLength]).ToLowerInvariant() };
+                result, payload = Convert.ToHexString(pdu[7..secondLength]).ToLowerInvariant() };
         }
         foreach (var count in new[] { 0, 1, 16, 17 })
         foreach (var flag in new byte[] { 0, 0x80 })
@@ -92,10 +97,10 @@ internal static class IsoPacketParity
             var bytes = Enumerable.Range(0, count).SelectMany(_ => new byte[] { 3, 0, 0, 7, 2, 0xf0, flag }).Concat(packet).ToArray();
             using var transport = new MemoryTransport(bytes);
             using var client = new S7Client(); socketField.SetValue(client, transport);
-            var length = (int)receive.Invoke(client, null)!;
+            var (length, result) = Receive(client);
             var pdu = (byte[])pduField.GetValue(client)!;
             yield return new { kind = "isoPacket", mode = "empty", count, flag, hex = Convert.ToHexString(bytes).ToLowerInvariant(),
-                result = client._LastError, payload = length > 0 ? Convert.ToHexString(pdu[7..length]).ToLowerInvariant() : null };
+                result, payload = length > 0 ? Convert.ToHexString(pdu[7..length]).ToLowerInvariant() : null };
         }
         foreach (var size in new[] { 0, 6, 8, 2048, 2049, 65535 })
         {
@@ -104,10 +109,10 @@ internal static class IsoPacketParity
             for (var index = 7; index < bytes.Length; index++) bytes[index] = (byte)index;
             using var transport = new MemoryTransport(bytes);
             using var client = new S7Client(); socketField.SetValue(client, transport);
-            var length = (int)receive.Invoke(client, null)!;
+            var (length, result) = Receive(client);
             var pdu = (byte[])pduField.GetValue(client)!;
             yield return new { kind = "isoPacket", mode = "size", size, hex = Convert.ToHexString(bytes).ToLowerInvariant(),
-                result = client._LastError, payload = length > 0 ? Convert.ToHexString(pdu[7..length]).ToLowerInvariant() : null };
+                result, payload = length > 0 ? Convert.ToHexString(pdu[7..length]).ToLowerInvariant() : null };
         }
         using var sender = new S7Client(); using var destination = new MemoryTransport([]);
         socketField.SetValue(sender, destination);

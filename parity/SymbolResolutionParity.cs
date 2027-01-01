@@ -6,7 +6,7 @@ internal static class SymbolResolutionParity
 {
     internal static IEnumerable<object> Generate()
     {
-        foreach (var datatype in new[] { Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL, Softdatatype.S7COMMP_SOFTDATATYPE_DTL,
+        foreach (var datatype in new[] { Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL, Softdatatype.S7COMMP_SOFTDATATYPE_DTL,
             Softdatatype.S7COMMP_SOFTDATATYPE_STRING, Softdatatype.S7COMMP_SOFTDATATYPE_DATEANDTIME, Softdatatype.S7COMMP_SOFTDATATYPE_DINT })
         foreach (var multidimensional in new[] { false, true })
         {

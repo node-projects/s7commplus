@@ -1,5 +1,6 @@
 // Symbol/tag construction algorithms from S7CommPlusProtocolSession.cs. LGPL-3.0-or-later.
 import { ItemAddress } from '../address.js';
+import { S7CommPlusArrayDimension } from '../browse-options.js';
 import { Softdatatype as S } from '../constants.js';
 import { Browser, VarInfo } from '../client-api/browser.js';
 import { PlcTags } from '../client-api/plc-tags.js';
@@ -10,7 +11,7 @@ import { offsetInfoType1DimInterface, offsetInfoTypeMDimInterface,
 import { S7CommPlusSymbolCrc, SymbolCrcPathSegment } from './s7commplus-symbol-crc.js';
 import { isNullOrWhiteSpace, tryParseInvariantInt32 } from './string-compatibility.js';
 import { requireClrArgument, requireClrReference } from './clr-reference.js';
-import { readClrListElement } from './clr-array.js';
+import { readClrArrayElement, readClrListElement } from './clr-array.js';
 import { bindClrInterface } from './clr-interface.js';
 
 const emptyAccessIds: number[] = Object.freeze([]) as unknown as number[];
@@ -61,23 +62,60 @@ export class S7CommPlusProtocolSymbols {
     if (isNullOrWhiteSpace(aggregateAccessSequence)) argument('An aggregate access sequence is required.', 'aggregateAccessSequence');
     return new ItemAddress(`${aggregateAccessSequence}.${checkedUInt(accessId).toString(16).toUpperCase()}${requiresRelationSelector ? '.1' : ''}`);
   }
-  private static requiresArrayElementRelationSelector(softdatatype: number): boolean { return softdatatype === S.S7COMMP_SOFTDATATYPE_DTL; }
+  private static isStructLikeSoftdatatype(softdatatype: number): boolean {
+    return softdatatype === S.S7COMMP_SOFTDATATYPE_STRUCT || softdatatype === S.S7COMMP_SOFTDATATYPE_BLOCKFB
+      || softdatatype === S.S7COMMP_SOFTDATATYPE_BLOCKFC || softdatatype === S.S7COMMP_SOFTDATATYPE_BLOCKUDT;
+  }
+  private static supportsAggregateElementExpansion(softdatatype: number): boolean {
+    return !this.isStructLikeSoftdatatype(softdatatype) && softdatatype !== S.S7COMMP_SOFTDATATYPE_FOLDER;
+  }
+  private static requiresArrayElementRelationSelector(softdatatype: number): boolean {
+    return this.isStructLikeSoftdatatype(softdatatype) || softdatatype === S.S7COMMP_SOFTDATATYPE_DTL;
+  }
+  private static getAggregateArrayDimensions(varType: PVartypeListElement): number[] {
+    const offset = varType.offsetInfoType;
+    if (!(offset as unknown as IOffsetInfoTypeMDim | null)?.[offsetInfoTypeMDimInterface]) return [];
+    const multi = bindClrInterface<IOffsetInfoTypeMDim>(offset!, offsetInfoTypeMDimInterface);
+    const counts: number[] = [];
+    for (const count of requireClrArgument(multi.getMdimArrayElementCount(), 'source')) {
+      if (count === 0) break;
+      counts.push(count);
+    }
+    return counts.reverse();
+  }
+  static getArrayDeclaration(varType: PVartypeListElement): S7CommPlusArrayDimension[] {
+    const offset = varType.offsetInfoType;
+    if ((offset as unknown as IOffsetInfoTypeMDim | null)?.[offsetInfoTypeMDimInterface]) {
+      const counts = this.getAggregateArrayDimensions(varType);
+      const bounds = bindClrInterface<IOffsetInfoTypeMDim>(offset!, offsetInfoTypeMDimInterface).getMdimArrayLowerBounds();
+      return counts.map((count, i) => new S7CommPlusArrayDimension(readClrArrayElement(bounds, counts.length - 1 - i), count));
+    }
+    if ((offset as unknown as IOffsetInfoType1Dim | null)?.[offsetInfoType1DimInterface]) {
+      const one = bindClrInterface<IOffsetInfoType1Dim>(offset!, offsetInfoType1DimInterface);
+      const count = one.getArrayElementCount();
+      if (count !== 0) return [new S7CommPlusArrayDimension(one.getArrayLowerBounds(), count)];
+    }
+    return [];
+  }
   static createResolvedPlcTag(varInfo: VarInfo | null): PlcTag | null;
   static createResolvedPlcTag(varInfo: VarInfo | null, varType: PVartypeListElement | null, isAggregateArray: boolean): PlcTag | null;
   static createResolvedPlcTag(varInfo: VarInfo | null, varType?: PVartypeListElement | null, isAggregateArray?: boolean): PlcTag | null {
     if (arguments.length > 1) {
       // Private source overload: address/CRC mutations precede datatype access.
       const address = this.createItemAddress(varInfo);
-      const tag = PlcTags.tagFactory(varInfo!.name!, address, requireClrReference(varType).softdatatype, isAggregateArray!);
+      const maxStringLength = requireClrReference(varType).offsetInfoType?.maxStringLength() ?? 0;
+      const tag = PlcTags.tagFactory(varInfo!.name!, address, varType!.softdatatype, isAggregateArray!, maxStringLength);
       tag?.setTraceAddressMetadata(varInfo!);
       if (!isAggregateArray || tag == null) return tag;
+      tag.setArrayDimensions(this.getArrayDeclaration(varType!));
+      if (!this.supportsAggregateElementExpansion(varType!.softdatatype)) return tag;
       const elementTags = this.getAggregateArrayElementAccessIds(varType!)
         .map(accessId => {
           const elementAddress = this.createAggregateArrayElementAddress(varInfo!.accessSequence,
             accessId, requireClrReference(varType!.offsetInfoType).hasRelation());
-          return PlcTags.tagFactory(`${varInfo!.name ?? ''}[#${accessId}]`, elementAddress, varType!.softdatatype);
+          return PlcTags.tagFactory(`${varInfo!.name ?? ''}[#${accessId}]`, elementAddress, varType!.softdatatype, false, maxStringLength);
         }).filter((element): element is PlcTag => element !== null);
-      tag.setAggregateElements(elementTags);
+      tag.setAggregateElements(elementTags, this.getAggregateArrayDimensions(varType!));
       return tag;
     }
     varInfo = requireClrArgument(varInfo, 'varInfo');
@@ -85,14 +123,17 @@ export class S7CommPlusProtocolSymbols {
     if (isNullOrWhiteSpace(varInfo.accessSequence)) argument('Browse metadata must contain an access sequence.', 'varInfo');
     const address = this.createItemAddress(varInfo);
     const aggregate = varInfo.arrayElementCount > 0;
-    const tag = PlcTags.tagFactory(varInfo.name!, address, varInfo.softdatatype, aggregate);
+    const tag = PlcTags.tagFactory(varInfo.name!, address, varInfo.softdatatype, aggregate, varInfo.maxStringLength);
     tag?.setTraceAddressMetadata(varInfo);
     if (!aggregate || tag == null) return tag;
+    tag.setArrayDimensions(varInfo.arrayDimensions);
+    if (!this.supportsAggregateElementExpansion(varInfo.softdatatype)) return tag;
     const elementTags = this.getAggregateArrayElementAccessIdsFromVarInfo(varInfo)
       .map(accessId => PlcTags.tagFactory(`${varInfo.name}[#${accessId}]`, this.createAggregateArrayElementAddress(
-        varInfo.accessSequence, accessId, this.requiresArrayElementRelationSelector(varInfo.softdatatype)), varInfo.softdatatype))
+        varInfo.accessSequence, accessId, this.requiresArrayElementRelationSelector(varInfo.softdatatype)), varInfo.softdatatype, false, varInfo.maxStringLength))
       .filter((element): element is PlcTag => element !== null);
-    tag.setAggregateElements(elementTags);
+    const dimensions = varInfo.arrayDimensions?.length > 1 ? varInfo.arrayDimensions.map(d => requireClrReference(d).elementCount) : [];
+    tag.setAggregateElements(elementTags, dimensions);
     return tag;
   }
   private static getAggregateArrayElementAccessIdsFromVarInfo(varInfo: VarInfo | null): number[] {
@@ -102,7 +143,7 @@ export class S7CommPlusProtocolSymbols {
     if (dimensions.length <= 1) return range(varInfo.arrayElementCount);
     const logicalCounts = [...dimensions].reverse().map(dimension => requireClrReference(dimension).elementCount);
     const physicalCounts = [...logicalCounts];
-    if (varInfo.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) {
+    if (S.hasAlignedArrayRows(varInfo.softdatatype)) {
       const remainder = physicalCounts[0] % 8;
       if (remainder !== 0) physicalCounts[0] = (physicalCounts[0] + 8 - remainder) >>> 0;
     }
@@ -126,7 +167,7 @@ export class S7CommPlusProtocolSymbols {
     for (const count of requireClrArgument(multi.getMdimArrayElementCount(), 'source')) { if (count <= 0) break; logicalCounts.push(count); }
     if (logicalCounts.length === 0) return emptyAccessIds;
     const physicalCounts = [...logicalCounts];
-    if (varType.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) {
+    if (S.hasAlignedArrayRows(varType.softdatatype)) {
       const remainder = physicalCounts[0] % 8;
       if (remainder !== 0) physicalCounts[0] = (physicalCounts[0] + 8 - remainder) >>> 0;
     }
@@ -163,14 +204,14 @@ export class S7CommPlusProtocolSymbols {
     for (let dimensionIndex = dimensions.length - 1; dimensionIndex >= 0; dimensionIndex--) {
       accessId = checkedUInt(accessId + checkedUInt(normalizedIndices[dimensionIndex] * stride));
       let physicalElementCount = dimensions[dimensionIndex].elementCount;
-      if (dimensionIndex === dimensions.length - 1 && dimensions.length > 1 && aggregateVariable.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) {
+      if (dimensionIndex === dimensions.length - 1 && dimensions.length > 1 && S.hasAlignedArrayRows(aggregateVariable.softdatatype)) {
         const remainder = physicalElementCount % 8;
         if (remainder !== 0) physicalElementCount = (physicalElementCount + 8 - remainder) >>> 0;
       }
       stride = checkedUInt(stride * physicalElementCount);
     }
     const tag = PlcTags.tagFactory(requestedSymbol!, this.createAggregateArrayElementAddress(aggregateVariable.accessSequence,
-      accessId, this.requiresArrayElementRelationSelector(aggregateVariable.softdatatype)), aggregateVariable.softdatatype);
+      accessId, this.requiresArrayElementRelationSelector(aggregateVariable.softdatatype)), aggregateVariable.softdatatype, false, aggregateVariable.maxStringLength);
     return { resolved: tag !== null, tag };
   }
   static addSymbolCrcSegment(varInfo: VarInfo | null, levelName: string | null, varType: PVartypeListElement | null): void {

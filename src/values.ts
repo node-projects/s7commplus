@@ -3,7 +3,7 @@ import { Datatype as D } from './constants.js';
 import { Reader, Writer, ProtocolError } from './binary.js';
 import { S7p } from './core/s7p.js';
 import { PValue as NativePValue } from './core/p-value.js';
-import { ValueStruct } from './core/struct-values.js';
+import { ValueStruct, ValueStructArray } from './core/struct-values.js';
 import './core/blob-values.js';
 import './core/descriptor-values.js';
 import './core/time-values.js';
@@ -114,7 +114,7 @@ export function decodeValue(r: Reader, fixed = false, depth = 0): PValue {
   const decoded = NativePValue.deserialize(r, fixed);
   // Null counts need no element storage. Blob arrays have asymmetric inbound
   // and outbound layouts. Keep those classes and project other values as DTOs.
-  if (decoded.type === D.Blob || (decoded.type === D.Null && (decoded.flags & 0x30))) return decoded;
+  if (decoded instanceof ValueStructArray || decoded.type === D.Blob || (decoded.type === D.Null && (decoded.flags & 0x30))) return decoded;
   return value(decoded.type, decoded.value, decoded.flags);
 }
 

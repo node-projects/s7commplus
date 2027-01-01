@@ -1,5 +1,6 @@
 // Port of Internal/PlcStructureXmlParser.cs. LGPL-3.0-or-later.
 import { createHash } from 'node:crypto';
+import { DriverRegex } from './driver-regex.js';
 import { parseXml, descendants, type XmlElement } from './xml-tree.js';
 import { isNullOrWhiteSpace, ordinalIgnoreCaseKey } from './string-compatibility.js';
 import { InvariantDateTimeParser } from './invariant-date-time-parser.js';
@@ -10,15 +11,21 @@ class TagTableInfo {
   constructor(readonly name: string, readonly lastModified: StructureDateTime | null) {}
 }
 export class PlcStructureXmlParser {
-  static createSnapshot(xml: string | null): S7CommPlusPlcStructureSnapshot {
-    xml ??= ''; const structure = this.parse(xml);
+  static createSnapshot(xml: string | null, document?: XmlElement | null): S7CommPlusPlcStructureSnapshot {
+    xml ??= '';
+    const structure = document === undefined ? this.parse(xml) : this.parseDocument(document);
     return new S7CommPlusPlcStructureSnapshot(xml, this.createProgramChangeMarker(xml, structure), structure);
   }
   static parse(xml: string): readonly Node[] {
-    if (isNullOrWhiteSpace(xml)) return [];
-    const elements = [...descendants(parseXml(xml, { preserveWhitespace: false }))], entities = new Map<number, XmlElement>(), tagTables = new Map<string, TagTableInfo>();
-    for (const element of elements) {
+    return this.parseDocument(isNullOrWhiteSpace(xml) ? null : parseXml(xml, { preserveWhitespace: false }));
+  }
+  private static parseDocument(document: XmlElement | null): readonly Node[] {
+    if (!document) return [];
+    const entities = new Map<number, XmlElement>(), tagTables = new Map<string, TagTableInfo>();
+    let target: XmlElement | undefined;
+    for (const element of descendants(document)) {
       if (element.local === 'Entity') {
+        if (!target && ordinalIgnoreCaseKey(this.readAttribute(element, 'Id') ?? '') === 'TARGET') target = element;
         const rid = this.readInteger(this.readAttribute(element, 'Rid'), true);
         if (rid !== null && !entities.has(rid)) entities.set(rid, element);
       }
@@ -28,7 +35,6 @@ export class PlcStructureXmlParser {
           tagTables.set(ordinalIgnoreCaseKey(name!), new TagTableInfo(name!, this.readDateAttribute(element, 'LoadRelevantModifiedTime')));
       }
     }
-    const target = elements.find(element => element.local === 'Entity' && ordinalIgnoreCaseKey(this.readAttribute(element, 'Id') ?? '') === 'TARGET');
     const unit = target?.children.find(element => element.local === 'GroupStructureV2')?.children.find(element => element.local === 'Unit');
     if (!unit) return [];
     const children = [['Program blocks', 'ProgramBlocks'], ['PLC tags', 'PlcTagTables'], ['PLC data types', 'PlcDataTypes']].map(([name, local]) =>
@@ -69,7 +75,7 @@ export class PlcStructureXmlParser {
   }
   private static *enumerateNodes(nodes: readonly Node[]): Generator<Node> { for (const node of nodes) { yield node; yield* this.enumerateNodes(node.children); } }
   private static computeSha256Hex(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase(); }
-  private static replaceEscapedChars(text: string): string { return text.replace(/_x([0-9A-F]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))); }
+  private static replaceEscapedChars(text: string): string { return text.replace(DriverRegex.escapedXmlCharacter(), (_, hex: string) => String.fromCharCode(parseInt(hex, 16))); }
   private static readAttribute(element: XmlElement, name: string): string | null { return element.attributes.get(name) ?? null; }
   private static readInteger(value: string | null, unsigned: boolean): number | null {
     if (value === null || !/^[\t\n\v\f\r ]*[+-]?\d+[\t\n\v\f\r ]*$/.test(value)) return null;

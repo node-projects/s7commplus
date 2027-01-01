@@ -19,6 +19,56 @@ test('text list catalogs match C# exact/range precedence, language fallback, leg
   assert.equal(new Catalog(null, null).tryResolve(512, 2n, 1031), null);
 });
 
+test('ProDiag aliases and engineering name overrides match C# including case and numeric precedence', () => {
+  const lists = Array.from({ length: 4 }, (_, i) => new List(0x8200 + i, 0, 0, [new Entry(2, 2, String(8200 + i))]));
+  const names = new Map([
+    ['SYSTEM_Global_ProDiag_SupervisionCategories', 0x8203],
+    ['Project_20261226_1', 0x8201],
+    ['33280', 0x8202],
+  ]);
+  const standard = new Catalog([1031], lists), customized = new Catalog([1031], lists, names);
+  names.clear();
+  const cases = vectors.filter(v => v.kind === 'textListName');
+  assert.equal(cases.length, 16);
+  for (const v of cases)
+    assert.equal((v.custom ? customized : standard).resolveText(v.name, 2n, 1031), v.text, JSON.stringify(v));
+});
+
+test('large text lists match C# for exact values, gaps, range fallback and duplicate priority', () => {
+  const entries = Array.from({ length: 33 }, (_, i) => {
+    const value = (i - 16) * 2;
+    return new Entry(value, value, String(value));
+  });
+  const sorted = new List(1, 1031, 1, entries);
+  const mixed = new List(1, 1031, 1, [new Entry(-32, 32, 'Range'), ...entries, new Entry(0, 0, 'Duplicate')]);
+  const cases = vectors.filter(v => v.kind === 'textListLarge');
+  assert.equal(cases.length, 138);
+  for (const v of cases) {
+    const actual = (v.mixed ? mixed : sorted).tryResolve(BigInt(v.value));
+    assert.equal(actual !== null, v.match, JSON.stringify(v));
+    assert.equal(actual, v.text, JSON.stringify(v));
+  }
+});
+
+test('text library pools equal translations across offsets and languages per catalog', () => {
+  const lists = [], texts = new Map(), table = Buffer.alloc(26), entries = Buffer.alloc(20), strings = Buffer.alloc(16);
+  table.writeUInt32LE(1, 16);
+  table.writeUInt16LE(512, 20);
+  entries.writeUInt32LE(2, 0);
+  entries.writeInt32LE(1, 4);
+  entries.writeInt32LE(2, 12);
+  entries.writeUInt32LE(8, 16);
+  for (const offset of [0, 8]) {
+    strings.writeUInt16LE(4, offset);
+    strings.write('Same', offset + 2);
+  }
+  for (const language of [1031, 1033]) {
+    assert.equal(Service.decodeTextListLibrary(table, entries, strings, language, 1, lists, texts), 0);
+    assert.deepEqual(lists.at(-1).entries.map(e => e.text), ['Same', 'Same']);
+  }
+  assert.deepEqual([...texts], [['Same', 'Same']]);
+});
+
 test('text library tables match C# signed and legacy records, UTF-8, truncation and partial results', () => {
   for (const v of vectors.filter(v => v.kind === 'textListDecode')) {
     const lists = [];

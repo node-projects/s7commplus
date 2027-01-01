@@ -28,12 +28,13 @@ internal static class ProtocolResponseDecodeParity
                     {
                         if (fromPdu)
                         {
-                            var args = name == "ExploreResponse" ? new object[] { input, integrity } : new object[] { input };
+                            var args = name == "ExploreResponse" ? new object[] { input, integrity }
+                                : name == "GetMultiVariablesResponse" ? new object[] { input, 0 } : new object[] { input };
                             response = (IS7pResponse)type.GetMethod("DeserializeFromPdu")!.Invoke(null, args);
                         }
                         else
                         {
-                            response = (IS7pResponse)Activator.CreateInstance(type, (byte)2)!;
+                            response = Create(type);
                             response.WithIntegrityId = integrity;
                             reportedLength = (int)type.GetMethod("Deserialize")!.Invoke(response, new object[] { input })!;
                         }
@@ -55,4 +56,6 @@ internal static class ProtocolResponseDecodeParity
             }
         }
     }
+    internal static IS7pResponse Create(Type type) => type == typeof(GetMultiVariablesResponse)
+        ? new GetMultiVariablesResponse(2) : (IS7pResponse)Activator.CreateInstance(type, (byte)2)!;
 }

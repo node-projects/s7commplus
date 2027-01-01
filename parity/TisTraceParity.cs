@@ -27,6 +27,7 @@ internal static class TisTraceParity
     }
     internal sealed class Session : IS7CommPlusProtocolSession
     {
+        public bool IsPlaintextSession => false;
         public string Hex; public int Disconnections;
         public readonly List<string> Calls = new();
         public readonly Dictionary<uint, int> DeleteResults = new();

@@ -79,6 +79,7 @@ export class Notification {
           adjustment += objects.length - (buffer.offset - objectStart);
         } finally { this.p2Objects = reference.value; }
       } else {
+        this.p2SubscriptionObjectId = this.p2Unknown1 = this.p2ReturnValue = 0;
         adjustment += buffer.offset - part2Start;
         buffer.offset = part2Start;
         this.trailingBytes = Buffer.from(buffer.bytes(buffer.remaining));

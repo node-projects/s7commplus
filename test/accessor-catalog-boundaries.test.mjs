@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Reader, S7CommPlusTagAccessorCatalog as Catalog } from '../dist/index.js';
 
-test('v1/v2 accessor catalogs match C# validation, stream consumption and stored tag names', () => {
+test('v1 through v5 accessor catalogs match C# validation, stream consumption and stored tag names', () => {
   const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'accessorCatalogBoundary');
   assert.ok(vectors.length > 150);
   for (const v of vectors) {
@@ -15,7 +15,7 @@ test('v1/v2 accessor catalogs match C# validation, stream consumption and stored
     if (!loaded) continue;
     assert.equal(loaded.requestedSymbolCount, v.requested, v.name);
     assert.deepEqual(loaded.missingSymbols, v.missing, v.name);
-    assert.equal(loaded.writeTo().toString('hex'), v.rewritten, `${v.name}: v2 serialization`);
+    assert.equal(loaded.writeTo().toString('hex'), v.rewritten, `${v.name}: v5 serialization`);
     let names = null, materializationError = null;
     try { names = [...loaded.createTags(['DB.Tag', '\ufeff'].filter(s => loaded.coversSymbols([s]))).values()].map(t => t.name); }
     catch (e) { materializationError = e.message; }

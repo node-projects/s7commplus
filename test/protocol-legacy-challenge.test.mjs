@@ -47,6 +47,7 @@ test('legacy key renewal switches keys only after successful acknowledgment and 
     let calls = 0, installed;
     const session = { sessionId: 0x256, receivedPdu: null, async sendFunctionAndWait(request) {
       calls++; assert.equal(installed, undefined);
+      request.sequenceNumber = 1;
       if (calls === 1 && failure === 'challengeTransport') return 123;
       if (calls === 2 && failure === 'renewalTransport') return 456;
       const writer = new Writer().u8(3).u8(0x32).u16(0).u16(request.functionCode).u16(0).u16(1).u8(0x34).vlq(failure === 'renewalCode' && calls === 2 ? 1 : 0, 64);
@@ -58,7 +59,11 @@ test('legacy key renewal switches keys only after successful acknowledgment and 
         assert.equal(request.functionCode, Functioncode.SetVariable); assert.equal(request.address, Ids.SessionKey);
         assert.equal(request.value.getStructElement(Ids.SecurityKeyEncryptedKey).getValue().toString('hex'), vector.blob.slice(0, 432));
       }
-      writer.vlq(0); session.receivedPdu = new Reader(writer.build()); return 0;
+      writer.vlq(0);
+      const bytes = writer.build();
+      // The response dispatcher applies the acknowledged renewal before releasing the waiter.
+      helper.applyLegacySessionKeyRenewal(new Reader(bytes), request.functionCode, request.sequenceNumber);
+      session.receivedPdu = new Reader(bytes); return 0;
     }};
     const helper = new S7CommPlusProtocolLegacyChallenge(session, key => { assert.equal(calls, 2); installed = Buffer.from(key); }, random());
     const result = await helper.renewLegacySessionKey(3, publicKey);

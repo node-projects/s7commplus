@@ -5,14 +5,18 @@ import { ItemAddress } from '../address.js';
 import { Functioncode, Ids } from '../constants.js';
 import { header, qualifier } from '../protocol.js';
 import { PValue } from './p-value.js';
+import { S7p } from './s7p.js';
 import { ValueStruct } from './struct-values.js';
 import type { IS7pRequest } from './basic-requests.js';
 const tag = (name: string, value: unknown) => `<${name}>${value}</${name}>` + EOL;
 
 export class GetMultiVariablesRequest implements IS7pRequest {
+  private static objectQualifierLength: number | undefined;
   private transportFlags = 0x34;
+  omitSymbolCrc = false;
   linkId = 0;
   addressList: ItemAddress[] = [];
+  get itemCount(): number { return this.addressList.length; }
   sessionId = 0;
   sequenceNumber = 0;
   integrityId = 0;
@@ -20,6 +24,17 @@ export class GetMultiVariablesRequest implements IS7pRequest {
   readonly functionCode = Functioncode.GetMultiVariables;
   constructor(public protocolVersion: number) {}
   getProtocolVersion(): number { return this.protocolVersion; }
+  getSerializedLength(integrityId = this.integrityId): number {
+    // Addresses are mutable. Only the fixed object qualifier is reusable.
+    let fieldCount = 0, addressLength = 0;
+    for (const address of this.addressList) {
+      fieldCount += address.getNumberOfFields();
+      addressLength += address.getSerializedLength(this.omitSymbolCrc);
+    }
+    const qualifierLength = GetMultiVariablesRequest.objectQualifierLength ??= qualifier(new Writer()).length;
+    return 18 + S7p.getUInt32VlqLength(this.addressList.length) + S7p.getUInt32VlqLength(fieldCount)
+      + addressLength + qualifierLength + (this.withIntegrityId ? S7p.getUInt32VlqLength(integrityId) : 0) + 4;
+  }
   serialize(buffer: Writer): number {
     const start = buffer.length;
     let fieldCount = 0;
@@ -27,7 +42,7 @@ export class GetMultiVariablesRequest implements IS7pRequest {
     buffer.u32(this.linkId).vlq(this.addressList.length);
     for (const address of this.addressList) fieldCount += address.getNumberOfFields();
     buffer.vlq(fieldCount);
-    for (const address of this.addressList) address.serialize(buffer);
+    for (const address of this.addressList) address.serialize(buffer, this.omitSymbolCrc);
     qualifier(buffer);
     if (this.withIntegrityId) buffer.vlq(this.integrityId);
     buffer.u32(0);
@@ -47,6 +62,7 @@ export class GetMultiVariablesRequest implements IS7pRequest {
 
 export class SetMultiVariablesRequest implements IS7pRequest {
   private transportFlags = 0x34;
+  omitSymbolCrc = false;
   inObjectId = 0;
   addressList: number[] = [];
   addressListVar: ItemAddress[] = [];
@@ -70,7 +86,7 @@ export class SetMultiVariablesRequest implements IS7pRequest {
       let fieldCount = 0;
       for (const address of this.addressListVar) fieldCount += address.getNumberOfFields();
       buffer.vlq(fieldCount);
-      for (const address of this.addressListVar) address.serialize(buffer);
+      for (const address of this.addressListVar) address.serialize(buffer, this.omitSymbolCrc);
     }
     let i = 1;
     for (const value of this.valueList) { buffer.vlq(i); value.serialize(buffer); i++; }

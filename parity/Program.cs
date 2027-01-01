@@ -4,6 +4,10 @@ using S7CommPlusDriver;
 // Diagnostics must not change with the CI runner's installed language.
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 
+if (args.Length == 2 && args[0] == "--api") {
+    File.WriteAllText(args[1], JsonSerializer.Serialize(PublicApiParity.Generate()));
+    return;
+}
 if (args.Length == 2 && args[0] == "--implementation-batch") {
     File.WriteAllText(args[1], JsonSerializer.Serialize(ImplementationBatchParity.Generate(), new JsonSerializerOptions { WriteIndented = true }));
     return;
@@ -16,6 +20,10 @@ if (args.Length == 2 && args[0] == "--upstream-fixtures") {
  File.WriteAllText(args[1], JsonSerializer.Serialize(TisTraceNotificationParity.Generate().Concat(TisCreateParity.Generate()).Concat(TisServiceFailureParity.Generate()).Concat(TisPollParity.Generate()).Concat(TisDeleteParity.Generate()).Concat(SubscriptionClientBehaviorParity.Generate()).Concat(SubscriptionCoordinationParity.Generate()).Concat(SubscriptionActiveCancellationParity.Generate()).Concat(SubscriptionCreationFailureParity.Generate()).Concat(SubscriptionQueueCancellationParity.Generate()).Concat(SubscriptionTimeoutSequenceParity.Generate()).Concat(SubscriptionThrownFailureParity.Generate()), new JsonSerializerOptions{WriteIndented=true})); return;
 }
 // Focused execution keeps numeric algorithm iteration independent of the full corpus.
+if (args.Length == 2 && args[0] == "--block-interface") {
+    File.WriteAllText(args[1], JsonSerializer.Serialize(BlockInterfaceReaderParity.Generate(), new JsonSerializerOptions { WriteIndented = true }));
+    return;
+}
 if (args.Length == 2 && args[0] == "--browser-traversal") {
     File.WriteAllText(args[1], JsonSerializer.Serialize(BrowserTraversalParity.Generate(), new JsonSerializerOptions { WriteIndented = true }));
     return;
@@ -93,6 +101,7 @@ if (args.Length == 2 && args[0] == "--client-cpu-concurrency") {
 var vectors = new List<object>();
 vectors.AddRange(ImplementationBatchParity.Generate());
 vectors.AddRange(BrowserTraversalParity.Generate());
+vectors.AddRange(BlockInterfaceReaderParity.Generate());
 vectors.AddRange(BrowserBehaviorParity.Generate());
 vectors.AddRange(ClientCpuConcurrencyParity.Generate());
 vectors.AddRange(CpuHelperBehaviorParity.Generate());
@@ -409,6 +418,7 @@ vectors.AddRange(UtilsParity.Generate());
 vectors.AddRange(IsoPacketParity.Generate());
 vectors.AddRange(ClientContractParity.Generate());
 vectors.AddRange(ClientBatchParity.Generate());
+vectors.AddRange(DbMembersParity.Generate());
 vectors.AddRange(ClientTagBatchParity.Generate());
 vectors.AddRange(ClientFailureParity.Generate());
 vectors.AddRange(ClientLateConnectParity.Generate());

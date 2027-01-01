@@ -19,14 +19,13 @@ const tempRoot = resolve(tmpdir());
 const temp = mkdtempSync(join(tempRoot, 's7commplus-package-'));
 try {
   const output = run(['pack', '--json', '--pack-destination', temp], packageRoot);
-  const packages = JSON.parse(output.trim());
-  verifyReleaseArtifact(packages, temp, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')));
-  const files = packages[0].files.map(f => f.path);
+  const artifact = verifyReleaseArtifact(JSON.parse(output.trim()), temp, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')));
+  const files = artifact.files.map(f => f.path);
   for (const required of ['LICENSE', 'README.md', 'dist/index.js', 'dist/index.d.ts']) {
     if (!files.includes(required)) throw new Error(`Missing package file: ${required}`);
   }
   if (files.some(file => /\.(dll|exe|pdb)$|node_modules|parity-vectors/.test(file))) throw new Error('Unexpected runtime or test artifact in npm package');
-  run(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', temp, join(temp, packages[0].filename)], temp);
+  run(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', temp, join(temp, artifact.filename)], temp);
   const name = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).name;
   const consumerPath = join(temp, 'nullable-consumer.mts');
   writeFileSync(consumerPath, `
@@ -35,10 +34,14 @@ try {
       S7CommPlusTisTraceRequest, S7CommPlusTisWatchRequest, S7CommPlusTisValueModel,
       S7CommPlusSessionRole, S7CommPlusTraceReference, S7CommPlusInstalledTrace, S7CommPlusTraceQueryOptions, S7CommPlusStoredTraceMeasurement,
       S7CommPlusClientOptions, S7CommPlusClient, S7CommPlusTagAccessorCatalog, PlcTag, VarInfo, Browser, NodeType,
+      S7CommPlusMemoryArea, S7CommPlusWriteProgress, S7CommPlusDbMember,
       Reader, Writer, TagAccessorCatalogReader, TagAccessorCatalogWriter } from ${JSON.stringify(name)};
     import { S7CommPlusProtocolSession } from ${JSON.stringify('./node_modules/' + name + '/dist/internal/native-protocol-session.js')};
     const connectionStatus: Promise<number> = new S7CommPlusProtocolSession().connect(new S7CommPlusClientOptions());
     const client = new S7CommPlusClient(new S7CommPlusClientOptions());
+    const markerBytes: Promise<Buffer> = client.readBytesAsync(S7CommPlusMemoryArea.Markers, 0, 4);
+    const progress: [number, number] = new S7CommPlusWriteProgress(1, 2).deconstruct();
+    const member: S7CommPlusDbMember = new S7CommPlusDbMember(1, 2, 3, 4, 'BOOL', true, false, 0, 1).clone();
     const traceOptions = new S7CommPlusClientOptions(); traceOptions.sessionRole = S7CommPlusSessionRole.EngineeringSystem; traceOptions.remoteTsap = null;
     const traceReference = new S7CommPlusTraceReference('external:ID', 'Trace', 42, 621355968000000000n);
     const traceList: Promise<readonly S7CommPlusInstalledTrace[]> = client.getInstalledTracesAsync(new S7CommPlusTraceQueryOptions());
@@ -134,7 +137,7 @@ try {
     try { charTag.processReadResult(new m.ValueUSInt(43), 0n); } catch (error) { failure = error; }
     if (failure?.name !== 'IndexOutOfRangeException' || charTag.value !== 'A') throw new Error('Missing packaged CHAR decode-index semantics');
   `], { cwd: temp, stdio: 'inherit' });
-  console.log(`Installed and imported ${packages[0].filename}; nullable TypeScript consumers compile; no .NET runtime files.`);
+  console.log(`Installed and imported ${artifact.filename}; nullable TypeScript consumers compile; no .NET runtime files.`);
 } finally {
   // This directory is created by mkdtemp above and never supplied by external input.
   const cleanupTarget = resolve(temp);

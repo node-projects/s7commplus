@@ -20,7 +20,7 @@ import { requireClrReference } from './clr-reference.js';
 
 const invalidPdu = S7Consts.errIsoInvalidPDU, invalidPdu8 = S7Consts.errIsoInvalidPDU8, invalidParams = S7Consts.errCliInvalidParams;
 export class S7CommPlusProtocolRequests {
-  constructor(private readonly session: IS7CommPlusProtocolSession) {}
+  constructor(private readonly session: IS7CommPlusProtocolSession, private readonly checkExploreReturnValue = true) {}
   explore(relationId: number, attributes: Iterable<number> | null, exploreChildsRecursive = 1, exploreParents = 0): Promise<{ result: number; response: ExploreResponse | null }> {
     const request = new ExploreRequest(2);
     request.exploreId = relationId; request.exploreRequestId = Ids.None;
@@ -31,8 +31,10 @@ export class S7CommPlusProtocolRequests {
   async sendExplore(request: ExploreRequest): Promise<{ result: number; response: ExploreResponse | null }> {
     const result = await this.sendAndReceive(request);
     if (result !== 0) return { result, response: null };
-    const response = ExploreResponse.deserializeFromPdu(requireClrReference(this.session).receivedPdu, true);
-    return { result: requireClrReference(this.session).checkResponse(request, response), response };
+    const response = ExploreResponse.deserializeFromPdu(requireClrReference(this.session).receivedPdu, request.withIntegrityId);
+    const checked = requireClrReference(this.session).checkResponse(request, response);
+    if (checked !== 0) return { result: checked, response };
+    return { result: !this.checkExploreReturnValue || requireClrReference(response).returnValue === 0n ? 0 : S7Consts.errCliFunctionRefused, response };
   }
   async getVarSubstreamed(objectId: number, address: number): Promise<{ result: number; value: PValue | null }> {
     const request = new GetVarSubstreamedRequest(2);
@@ -40,7 +42,11 @@ export class S7CommPlusProtocolRequests {
     const result = await this.sendAndReceive(request);
     if (result !== 0) return { result, value: null };
     const response = GetVarSubstreamedResponse.deserializeFromPdu(requireClrReference(this.session).receivedPdu);
-    return response === null ? { result: invalidPdu8, value: null } : { result: 0, value: response.value };
+    if (response === null) return { result: invalidPdu8, value: null };
+    const checked = requireClrReference(this.session).checkResponse(request, response);
+    if (checked !== 0) return { result: checked, value: null };
+    if (response.returnValue !== 0n) return { result: S7Consts.errCliFunctionRefused, value: null };
+    return { result: response.value === null ? invalidPdu8 : 0, value: response.value };
   }
   async getVariable(objectId: number, address: number): Promise<{ result: number; value: PValue | null }> {
     const request = new GetVariableRequest(2);

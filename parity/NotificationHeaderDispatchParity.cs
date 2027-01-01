@@ -20,13 +20,12 @@ internal static class NotificationHeaderDispatchParity
         {
             var session = new S7CommPlusProtocolSession(); session.DebugResetReceiveDispatcherForTests();
             var inputs = new[] { Pdu(version, opcode, 77), Pdu(2, Opcode.Notification, 42) };
-            // Inject decoded channel items to isolate dispatch from SystemEvent wire handling.
-            var channel = type.GetField("m_ReceivedPDUs", flags).GetValue(session);
-            var writer = channel.GetType().GetProperty("Writer").GetValue(channel);
+            // Inject decoded queue items to isolate dispatch from SystemEvent wire handling.
+            var queue = type.GetField("m_ReceivedPDUs", flags).GetValue(session);
             var entryType = type.GetNestedType("ReceivedS7PlusPdu", BindingFlags.NonPublic);
             foreach (var bytes in inputs) {
                 var entry = Activator.CreateInstance(entryType, new object[] { new MemoryStream(bytes), 0 });
-                writer.GetType().GetMethod("TryWrite").Invoke(writer, new[] { entry });
+                queue.GetType().GetMethod("TryWrite", flags).Invoke(queue, new[] { entry });
             }
             object[] arguments = { 0u, 1000, null };
             var result = (int)type.GetMethod("WaitForNotification", flags).Invoke(session, arguments);

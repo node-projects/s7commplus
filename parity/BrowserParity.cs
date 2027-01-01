@@ -42,7 +42,7 @@ internal static class BrowserParity
             expected = browser.GetVarInfoList().Select(info => new {
                 info.Name, info.AccessSequence, info.SymbolCrc, info.Softdatatype, info.OptAddress,
                 info.OptBitoffset, info.NonOptAddress, info.NonOptBitoffset, info.HmiVisible,
-                info.HmiAccessible, info.ArrayElementCount,
+                info.HmiAccessible, info.ArrayElementCount, info.MaxStringLength,
                 ArrayDimensions = info.ArrayDimensions.Select(d => new { d.LowerBound, d.ElementCount, d.UpperBound }),
                 info.ContainsIndexedArray,
                 SymbolCrcPath = info.SymbolCrcPath.Select(p => new { p.MemberName, p.Softdatatype,
@@ -87,6 +87,16 @@ internal static class BrowserParity
             yield return Run("structured-" + flags, new List<PObject> { root, child }, expand);
         }
         yield return Run("empty", new List<PObject> { Container(1) }, false);
+        var storage = Container(3,
+            ("Volatile", Softdatatype.S7COMMP_SOFTDATATYPE_DINT, new POffsetInfoType_Std { OptimizedAddress = 1 }),
+            ("Retained", Softdatatype.S7COMMP_SOFTDATATYPE_DINT, new POffsetInfoType_Std { OptimizedAddress = 2 }));
+        storage.VartypeList.Elements[1].BitoffsetinfoFlags |= 0x80;
+        yield return Run("nested-fb-sections", new List<PObject> {
+            Container(1, ("Outer", Softdatatype.S7COMMP_SOFTDATATYPE_BLOCKFB, new POffsetInfoType_FbSfb {
+                RelationId = 2, RetainSectionOffset = 100, VolatileSectionOffset = 200 })),
+            Container(2, ("Inner", Softdatatype.S7COMMP_SOFTDATATYPE_BLOCKFB, new POffsetInfoType_FbSfb {
+                RelationId = 3, RetainSectionOffset = 10, VolatileSectionOffset = 20 })), storage
+        }, false);
         foreach (var depth in new[] { 0, 1, 16, 64, 65, 128, 512 })
         foreach (var arrays in new[] { false, true })
         foreach (var expand in new[] { false, true }) {

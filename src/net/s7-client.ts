@@ -2,11 +2,12 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConnectionOptions } from 'node:tls';
+import type { S7CommPlusClientOptions } from '../client-options.js';
 import { S7CommPlusTlsBackend } from '../security.js';
 import { S7CommPlusProtocolConstants } from '../internal/protocol-constants.js';
 import { S7Consts, errorText } from './errors.js';
 import { SocketS7Transport, type IS7Transport } from './s7-transport.js';
-import { NodeTlsConnector, type IS7TlsConnectorCallback } from './tls-connector.js';
+import { NodeTlsConnector, TlsCertificateRejection, type IS7TlsConnectorCallback } from './tls-connector.js';
 
 /** Native equivalent of S7Client._OnDataReceived. */
 export type S7ClientOnDataReceived = (pdu: Buffer, length: number) => void;
@@ -55,9 +56,9 @@ export class S7Client implements IS7TlsConnectorCallback {
     }
     return this.lastErrorCode;
   }
-  private async recvPacket(buffer: Buffer, start: number, size: number): Promise<void> {
+  private async recvPacket(buffer: Buffer, start: number, size: number): Promise<number> {
     const socket = this.socket;
-    this.lastErrorCode = socket?.connected ? await socket.receive(buffer, start, size) : S7Consts.errTCPNotConnected;
+    return socket?.connected ? socket.receive(buffer, start, size) : S7Consts.errTCPNotConnected;
   }
   private async sendPacket(buffer: Buffer, length?: number): Promise<void> {
     if (length === undefined && !this.connected) { this.lastErrorCode = S7Consts.errTCPNotConnected; return; }
@@ -92,25 +93,21 @@ export class S7Client implements IS7TlsConnectorCallback {
   }
   private getWordAt(buffer: Buffer, position: number): number { return (buffer[position] << 8) | buffer[position + 1]; }
   private setWordAt(buffer: Buffer, position: number, value: number): void { buffer[position] = value >> 8; buffer[position + 1] = value & 255; }
-  private async recvIsoPacket(): Promise<number> {
-    let done = false, size = 0, emptyDataPacketCount = 0;
-    while (this.lastErrorCode === 0 && !done) {
-      await this.recvPacket(this.pdu, 0, 4);
-      if (this.lastErrorCode === 0) {
-        size = this.getWordAt(this.pdu, 2);
-        if (size < 7 || size > this.pdu.length) { this.lastErrorCode = S7Consts.errIsoInvalidPDU; break; }
-        if (size === 7) {
-          await this.recvPacket(this.pdu, 4, 3);
-          if (++emptyDataPacketCount > 16) this.lastErrorCode = S7Consts.errIsoInvalidPDU;
-        } else done = true;
-      }
-    }
-    if (this.lastErrorCode === 0) {
-      await this.recvPacket(this.pdu, 4, 3);
+  private async recvIsoPacket(): Promise<{ length: number; receiveError: number }> {
+    // Keep receive errors local so a concurrent send retains its own status.
+    for (let skipped = 0; ; skipped++) {
+      let receiveError = await this.recvPacket(this.pdu, 0, 4);
+      if (receiveError) return { length: 0, receiveError };
+      const size = this.getWordAt(this.pdu, 2);
+      if (size < 7 || size > this.pdu.length) return { length: 0, receiveError: S7Consts.errIsoInvalidPDU };
+      receiveError = await this.recvPacket(this.pdu, 4, 3);
+      if (size === 7 && skipped >= 16) return { length: 0, receiveError: S7Consts.errIsoInvalidPDU };
+      if (receiveError) return { length: 0, receiveError };
+      if (size === 7) continue;
       this.lastPduType = this.pdu[5];
-      await this.recvPacket(this.pdu, 7, size - 7);
+      receiveError = await this.recvPacket(this.pdu, 7, size - 7);
+      return { length: receiveError === 0 ? size : 0, receiveError };
     }
-    return this.lastErrorCode === 0 ? size : 0;
   }
   private async isoConnect(): Promise<number> {
     const remote = this.remoteTsap!;
@@ -120,7 +117,8 @@ export class S7Client implements IS7TlsConnectorCallback {
     this.isoCr.copy(isocon); remote.copy(isocon, 20);
     await this.sendPacket(isocon);
     if (this.lastErrorCode === 0) {
-      const size = await this.recvIsoPacket();
+      const { length: size, receiveError } = await this.recvIsoPacket();
+      this.lastErrorCode = receiveError;
       if (this.lastErrorCode === 0) {
         if (size < 7 || this.lastPduType !== 0xd0) this.lastErrorCode = S7Consts.errIsoConnect;
         else this.negotiatedPdu = this.getNegotiatedTpduSize(size);
@@ -165,23 +163,25 @@ export class S7Client implements IS7TlsConnectorCallback {
   }
   private async receiveLoop(): Promise<void> {
     while (!this.stopReceive) {
-      this.lastErrorCode = 0;
-      const length = await this.recvIsoPacket();
+      const { length, receiveError } = await this.recvIsoPacket();
       if (this.stopReceive) break;
       if (length > 0) {
         const buffer = Buffer.from(this.pdu.subarray(7, length));
         this.inReceiveCallback = true;
         try { if (this.sslActive) this.sslConnector!.readCompleted(buffer, buffer.length); else this.onDataReceived?.(buffer, buffer.length); }
         finally { this.inReceiveCallback = false; }
-      } else if (this.lastErrorCode !== 0 && this.lastErrorCode !== S7Consts.errTCPReceiveTimeout) {
-        this.notifyReceiveError(this.lastErrorCode); break;
+      } else if (receiveError !== 0 && receiveError !== S7Consts.errTCPReceiveTimeout) {
+        if (receiveError === S7Consts.errTCPConnectionReset && this.sslActive)
+          await this.sslConnector?.completeInput?.(this.recvTimeout > 0 ? Math.min(this.recvTimeout, 2000) : 2000);
+        if (!this.stopReceive) this.notifyReceiveError(receiveError);
+        break;
       }
     }
   }
   private async runThread(): Promise<void> {
     try { await this.receiveLoop(); }
     catch (error) {
-      if (!this.stopReceive) { this.lastErrorDetail = `Receive failed: ${this.describeError(error)}`; this.lastErrorCode = S7Consts.errTCPDataReceive; this.notifyReceiveError(this.lastErrorCode); }
+      if (!this.stopReceive) { this.lastErrorDetail = `Receive failed: ${this.describeError(error)}`; this.notifyReceiveError(S7Consts.errTCPDataReceive); }
     } finally {
       this.stopReceive = true;
       const socket = this.socket; this.socket = null;
@@ -215,17 +215,18 @@ export class S7Client implements IS7TlsConnectorCallback {
     return this.lastErrorCode = result || tlsResult;
   }
   async dispose(timeoutMilliseconds = 2000): Promise<void> { await this.disconnect(timeoutMilliseconds); }
-  async sslActivate(_backend = S7CommPlusTlsBackend.OpenSsl, options: ConnectionOptions = {}): Promise<number> {
+  async sslActivate(_backend = S7CommPlusTlsBackend.OpenSsl, options: ConnectionOptions = {}, clientOptions?: S7CommPlusClientOptions): Promise<number> {
     this.lastErrorDetail = '';
     try {
-      const connector = new NodeTlsConnector(this, options, this.ipAddress ?? '');
+      const connector = new NodeTlsConnector(this, options, this.ipAddress ?? '', clientOptions);
       this.sslConnector = connector; this.sslActive = true; connector.writeTimeoutMilliseconds = this.sendTimeout;
       const handshake = connector.startHandshake(this.connTimeout);
       if (S7Client.writeSslKeyToFile) connector.socket?.on('keylog', line => this.sslCtxKeylogCallback(line.toString().trimEnd()));
       await handshake; return 0;
     } catch (error) {
-      this.lastErrorDetail = `TLS backend ${_backend} could not initialize. ${this.describeError(error)}`;
-      this.sslDeactivate(); return S7Consts.errOpenSSL;
+      const rejected = error instanceof TlsCertificateRejection;
+      this.lastErrorDetail = rejected ? error.message : `TLS backend ${_backend} could not initialize. ${this.describeError(error)}`;
+      this.sslDeactivate(); return rejected ? S7Consts.errTlsServerCertificateRejected : S7Consts.errOpenSSL;
     }
   }
   sslDeactivate(): void { this.sslActive = false; const connector = this.sslConnector; this.sslConnector = null; connector?.dispose(); }
@@ -242,17 +243,24 @@ export class S7Client implements IS7TlsConnectorCallback {
     } catch (error) { this.lastErrorDetail = `TLS key logging failed: ${this.describeError(error)}`; }
   }
   async writeData(data: Uint8Array, dataLength: number): Promise<void> {
-    let offset = 0;
-    const maxPayloadSize = Math.min(960, this.pdu.length - 7);
-    if (maxPayloadSize <= 0) { this.lastErrorCode = S7Consts.errIsoInvalidPDU; return; }
-    while (offset < dataLength && this.lastErrorCode === 0) {
-      const chunkSize = Math.min(maxPayloadSize, dataLength - offset);
-      if (offset + chunkSize > data.length) throw new RangeError('Source array is too short');
-      await this.sendIsoPacket(Buffer.from(data.subarray(offset, offset + chunkSize))); offset += chunkSize;
+    await this.writeEncryptedData(data, 0, dataLength);
+  }
+  async writeEncryptedData(data: Uint8Array, offset: number, count: number): Promise<void> {
+    if (data == null || !Number.isInteger(offset) || offset < 0 ||
+      !Number.isInteger(count) || count < 0 || offset > data.length - count) {
+      this.lastErrorCode = S7Consts.errIsoInvalidPDU;
+      return;
     }
+    // Only the final COTP fragment of a TLS record carries the EOT flag.
+    await this.sendIsoPacket(Buffer.from(data.buffer, data.byteOffset + offset, count));
   }
   onDataAvailable(): void {
     const buffer = Buffer.alloc(8192), bytesRead = this.sslConnector!.receive(buffer, buffer.length);
+    this.onPlaintextData(buffer, bytesRead);
+  }
+  onPlaintextData(buffer: Buffer, bytesRead: number): void {
+    if (bytesRead <= 0) return;
+    if (buffer == null || bytesRead > buffer.length) throw new RangeError('Invalid plaintext length');
     this.onDataReceived?.(Buffer.from(buffer.subarray(0, bytesRead)), bytesRead);
   }
   onSslError(sslError: number, sslState: string): void {

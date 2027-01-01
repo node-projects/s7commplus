@@ -1,6 +1,7 @@
 // Port of S7CommPlusTagAccessorCatalog.cs. LGPL-3.0-or-later.
 import { Reader, Writer } from './binary.js';
 import { ItemAddress } from './address.js';
+import { S7CommPlusArrayDimension } from './browse-options.js';
 import { PlcTags } from './client-api/plc-tags.js';
 import type { PlcTag } from './client-api/plc-tag.js';
 import { isNullOrWhiteSpace } from './internal/string-compatibility.js';
@@ -9,6 +10,7 @@ import { ClrDictionaryMap, addClrDictionaryEntry } from './internal/clr-dictiona
 export type TagAccessorCatalogReader = Reader & { readonly canRead?: boolean };
 export type TagAccessorCatalogWriter = Writer & { readonly canWrite?: boolean };
 const magic = Buffer.from('S7PACT01', 'ascii');
+const currentFormatVersion = 5;
 const emptyMissingSymbols: string[] = [];
 Object.defineProperty(emptyMissingSymbols, 'length', { writable: false });
 Object.seal(emptyMissingSymbols);
@@ -75,30 +77,61 @@ class AddressDescriptor {
   }
 }
 class TagDescriptor {
-  constructor(private readonly name: string, private readonly datatype: number, private readonly address: AddressDescriptor, private readonly aggregateElements: readonly TagDescriptor[]) {}
+  constructor(private readonly name: string, private readonly datatype: number, private readonly address: AddressDescriptor,
+    private readonly aggregateElements: readonly TagDescriptor[], private readonly maxStringLength: number,
+    private readonly dimensions: readonly number[], private readonly arrayDimensions: readonly S7CommPlusArrayDimension[]) {}
   static fromTag(tag: PlcTag | null): TagDescriptor {
     tag = requireClrArgument(tag, 'tag');
     return new TagDescriptor(tag.name, tag.datatype, AddressDescriptor.fromAddress(tag.address),
-      requireClrArgument(tag.aggregateElements, 'source').map(element => this.fromTag(element)));
+      requireClrArgument(tag.aggregateElements, 'source').map(element => this.fromTag(element)),
+      tag.getMaxStringLength(), [...tag.aggregateDimensions], [...tag.arrayDimensions]);
   }
   createTag(nameOverride?: string): PlcTag {
-    const tag = PlcTags.tagFactory(nameOverride ?? this.name, this.address.createAddress(), this.datatype, this.aggregateElements.length > 0);
+    const tag = PlcTags.tagFactory(nameOverride ?? this.name, this.address.createAddress(), this.datatype, this.aggregateElements.length > 0, this.maxStringLength);
     if (!tag) invalidData(`The cached datatype ${this.datatype} for symbol '${this.name}' is not supported by this driver version.`);
-    if (this.aggregateElements.length) tag.setAggregateElements(this.aggregateElements.map(element => element.createTag()));
+    if (this.aggregateElements.length) tag.setAggregateElements(this.aggregateElements.map(element => element.createTag()), this.dimensions);
+    tag.setArrayDimensions(this.arrayDimensions);
     return tag;
   }
   writeTo(writer: Writer, includeName = true): void {
     if (includeName) writeString(writer, this.name);
     writeUInt(writer, this.datatype); this.address.writeTo(writer); writeUInt(writer, this.aggregateElements.length);
     for (const element of this.aggregateElements) element.writeTo(writer);
+    writeUInt(writer, this.maxStringLength >>> 0);
+    writeUInt(writer, this.dimensions.length);
+    for (const length of this.dimensions) writeUInt(writer, length);
+    writeUInt(writer, this.arrayDimensions.length);
+    for (const dimension of this.arrayDimensions) {
+      writeUInt(writer, dimension.lowerBound >>> 0);
+      writeUInt(writer, dimension.elementCount);
+    }
   }
-  static readFrom(reader: Reader, depth: number, nameOverride?: string): TagDescriptor {
+  static readFrom(reader: Reader, depth: number, version: number, nameOverride?: string): TagDescriptor {
     if (depth > 32) invalidData('The cached aggregate tag nesting exceeds the supported depth.');
     const name = nameOverride ?? readString(reader, 'tag name');
     if (isNullOrWhiteSpace(name)) invalidData('A cached tag descriptor has no name.');
     const datatype = readUInt(reader), address = AddressDescriptor.readFrom(reader), count = readBoundedCount(reader, 2000000, 'aggregate element');
-    const elements: TagDescriptor[] = []; for (let i = 0; i < count; i++) elements.push(this.readFrom(reader, depth + 1));
-    return new TagDescriptor(name, datatype, address, elements);
+    const elements: TagDescriptor[] = [];
+    for (let i = 0; i < count; i++) elements.push(this.readFrom(reader, depth + 1, version));
+    const maxStringLength = version >= 3 ? readBytes(reader, 4).readInt32LE() : 0;
+    const dimensions: number[] = [], arrayDimensions: S7CommPlusArrayDimension[] = [];
+    const rank = version >= 4 ? readBoundedCount(reader, 6, 'dimension') : 0;
+    let total = 1;
+    for (let i = 0; i < rank; i++) {
+      const length = readUInt(reader);
+      if (!length || length > 2000000) invalidData('Invalid aggregate dimension length.');
+      total *= length;
+      if (total > 2000000) invalidData('Aggregate shape is too large.');
+      dimensions.push(length);
+    }
+    if (rank && (rank < 2 || total !== count)) invalidData('Aggregate shape does not match its elements.');
+    const declarations = version >= 5 ? readBoundedCount(reader, 6, 'array declaration') : 0;
+    for (let i = 0; i < declarations; i++) {
+      const lower = readBytes(reader, 4).readInt32LE(), length = readUInt(reader);
+      if (!length) invalidData('Invalid array declaration.');
+      arrayDimensions.push(new S7CommPlusArrayDimension(lower, length));
+    }
+    return new TagDescriptor(name, datatype, address, elements, maxStringLength, dimensions, arrayDimensions);
   }
 }
 export class S7CommPlusTagAccessorCatalog {
@@ -146,14 +179,14 @@ export class S7CommPlusTagAccessorCatalog {
   createTags(symbols: Iterable<string | null> | null): ReadonlyMap<string, PlcTag> { return this.createTagDictionary(symbols); }
   createTagDictionary(symbols: Iterable<string | null> | null): Map<string, PlcTag> {
     symbols = requireClrArgument(symbols, 'symbols');
-    const result = new ClrDictionaryMap<string, PlcTag | null>();
+    const result = new ClrDictionaryMap<string, PlcTag>();
     for (const symbol of symbols) {
       requireSymbol(symbol); if (result.has(symbol)) continue;
       if (!this.entries.has(symbol)) argument(`The accessor catalog does not cover symbol '${symbol}'.`, 'symbols');
-      const descriptor = this.entries.get(symbol); result.set(symbol, descriptor?.createTag(symbol) ?? null);
+      const descriptor = this.entries.get(symbol);
+      if (descriptor) result.set(symbol, descriptor.createTag(symbol));
     }
-    for (const missingSymbol of this.missing) result.delete(requireClrArgument(missingSymbol, 'key'));
-    return result as Map<string, PlcTag>;
+    return result;
   }
   private static normalizeSymbols(symbols: Iterable<string | null> | null): readonly string[] {
     symbols = requireClrArgument(symbols, 'symbols');
@@ -168,7 +201,7 @@ export class S7CommPlusTagAccessorCatalog {
   writeTo(destination?: TagAccessorCatalogWriter | null): Buffer {
     if (destination === null) requireClrArgument(destination, 'destination');
     if (destination?.canWrite === false) argument('The destination stream must be writable.', 'destination');
-    const writer = destination ?? new Writer(); writer.bytes(magic); writeUInt(writer, 2); writeString(writer, this.programStructureHash); writeUInt(writer, this.entries.size);
+    const writer = destination ?? new Writer(); writer.bytes(magic); writeUInt(writer, currentFormatVersion); writeString(writer, this.programStructureHash); writeUInt(writer, this.entries.size);
     for (const [symbol, descriptor] of this.entries) { writeString(writer, symbol); writer.u8(descriptor ? 1 : 0); descriptor?.writeTo(writer, false); }
     return writer.build();
   }
@@ -182,7 +215,7 @@ export class S7CommPlusTagAccessorCatalog {
     try {
       if (!reader.bytes(Math.min(magic.length, reader.remaining)).equals(magic)) invalidData('The stream is not an S7CommPlus tag-accessor catalog.');
       const version = readBytes(reader, 4).readInt32LE();
-      if (version < 1 || version > 2) invalidData(`Unsupported S7CommPlus tag-accessor catalog version ${version}.`);
+      if (version < 1 || version > currentFormatVersion) invalidData(`Unsupported S7CommPlus tag-accessor catalog version ${version}.`);
       const hash = readString(reader, 'program structure hash');
       if (isNullOrWhiteSpace(hash)) invalidData('The tag-accessor catalog has no verified PLC program-structure hash.');
       if (hash !== expectedProgramStructureHash) invalidData('The tag-accessor catalog does not match the current PLC program structure.');
@@ -190,7 +223,7 @@ export class S7CommPlusTagAccessorCatalog {
       for (let i = 0; i < count; i++) {
         const symbol = readString(reader, 'symbol name');
         if (isNullOrWhiteSpace(symbol) || entries.has(symbol)) invalidData('The tag-accessor catalog contains an invalid or duplicate symbol name.');
-        addClrDictionaryEntry(entries, symbol, readBytes(reader, 1)[0] !== 0 ? TagDescriptor.readFrom(reader, 0, version >= 2 ? symbol : undefined) : null);
+        addClrDictionaryEntry(entries, symbol, readBytes(reader, 1)[0] !== 0 ? TagDescriptor.readFrom(reader, 0, version, version >= 2 ? symbol : undefined) : null);
       }
       return this.fromDescriptors(hash, entries);
     } catch (error) {

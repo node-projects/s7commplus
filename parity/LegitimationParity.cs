@@ -32,10 +32,12 @@ internal static class LegitimationParity
         foreach (string version in new[] { "invalid", "1;6ES7 510;V2.8", "1;6ES7 214;V4.2", "1;6ES7 672;V21.8", "1;6ES7 910;V3.0", "1;6ES7 214;V4.9999999999" }) {
             var session = new S7CommPlusProtocolSession(); var server = new ValueStruct(Ids.LID_SessionVersionStruct);
             server.AddStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(version));
-            var result = (int)legitimate.Invoke(session, new object[] { server, "password", "" })!;
+            var result = (int)legitimate.Invoke(session, new object[] { server, "password", "", false })!;
             yield return new { kind = "legitimationFirmwareFailure", version, result };
         }
+        foreach (bool allowOldFirmware in new[] { false, true })
         foreach (string version in new[] {
+            "1;6ES7 510;V2.8", "1;6ES7 212-1BD30-0XB0 ;V2.2", "1;6ES7 672;V21.8",
             "1;6ES7 510;V2.9", "1;6ES7 510;V3.1", "1;6ES7 214;V4.3", "1;6ES7 214;V4.7",
             "1;6ES7 212-1HG50-0XB0;V1.0", "1;6ES7 672;V21.9", "1;6ES7 910;V3.1",
             "1;6ES7 510;v3.1\n", "1;6ES7 510;V3.1\n\n", "1;6ES7 510;V3.1\r", "1;6ES7 510;V3.1\u2028",
@@ -50,8 +52,8 @@ internal static class LegitimationParity
             server.AddStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(version));
             // A supported firmware reaches the actual protection-level send, which
             // fails on this deliberately disconnected client without opening a socket.
-            var result = (int)legitimate.Invoke(session, new object[] { server, "password", "" })!;
-            yield return new { kind = "legitimationFirmwareClassification", version, result,
+            var result = (int)legitimate.Invoke(session, new object[] { server, "password", "", allowOldFirmware })!;
+            yield return new { kind = "legitimationFirmwareClassification", version, allowOldFirmware, result,
                 supported = result == S7Consts.errTCPNotConnected };
         }
     }

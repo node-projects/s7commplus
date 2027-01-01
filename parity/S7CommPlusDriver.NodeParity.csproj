@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <!-- Use the driver's existing test access without modifying the C# repository. -->
     <AssemblyName>S7CommPlusDriver.Tests</AssemblyName>
+    <SignAssembly Condition="Exists('$(CSharpDriverRoot)/src/S7CommPlusDriver.snk')">true</SignAssembly>
+    <AssemblyOriginatorKeyFile Condition="'$(SignAssembly)' == 'true'">$(CSharpDriverRoot)/src/S7CommPlusDriver.snk</AssemblyOriginatorKeyFile>
     <IsPackable>false</IsPackable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>annotations</Nullable>

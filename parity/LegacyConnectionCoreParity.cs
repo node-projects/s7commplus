@@ -44,7 +44,7 @@ internal static class LegacyConnectionCoreParity
         using var stream = new MemoryStream();
         S7p.EncodeByte(stream, 1); S7p.EncodeByte(stream, Opcode.Response); S7p.EncodeUInt16(stream, 0);
         S7p.EncodeUInt16(stream, Functioncode.CreateObject); S7p.EncodeUInt16(stream, 0); S7p.EncodeUInt16(stream, 1);
-        S7p.EncodeByte(stream, 0x34); S7p.EncodeUInt64Vlq(stream, 0);
+        S7p.EncodeByte(stream, 0x36); S7p.EncodeUInt64Vlq(stream, 0);
         var ids = shape == "empty" ? Array.Empty<uint>() : shape == "single" ? new uint[] { 0x7000103d } : new uint[] { 0x7000103d, 0x7000103e };
         S7p.EncodeByte(stream, (byte)ids.Length); foreach (var id in ids) S7p.EncodeUInt32Vlq(stream, id);
         var obj = new PObject(0x7000103d, Ids.ClassServerSession, 0);

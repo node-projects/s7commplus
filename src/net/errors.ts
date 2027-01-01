@@ -69,6 +69,8 @@ export const S7Consts = {
   "errS7CommPlusLegacyAuthentication": 51380226,
   "errS7CommPlusDigestMismatch": 51380227,
   "errS7CommPlusLegacyRequestTooLarge": 51380228,
+  "errS7CommPlusMetadataUnavailable": 51380229,
+  "errTlsServerCertificateRejected": 51380230,
   "p_u16_LocalPort": 1,
   "p_u16_RemotePort": 2,
   "p_i32_PingTimeout": 3,
@@ -130,6 +132,7 @@ export function errorText(error: number): string {
     case S7Consts.errCliNeedPassword: return "CPU : Function not authorized for current protection level";
     case S7Consts.errCliInvalidPassword: return "CPU : Invalid password";
     case S7Consts.errCliAccessDenied: return "CPU : Access denied";
+    case S7Consts.errS7CommPlusMetadataUnavailable: return "S7COMMP : Requested metadata was not returned by the CPU. Check CPU access protection, configured username/password and permissions, and availability of the metadata in the downloaded project";
     case S7Consts.errCliNoPasswordToSetOrClear: return "CPU : No password to set or clear";
     case S7Consts.errCliJobTimeout: return "CLI : Job Timeout";
     case S7Consts.errCliFunctionRefused: return "CLI : function refused by CPU (Unknown error)";
@@ -141,6 +144,7 @@ export function errorText(error: number): string {
     case S7Consts.errCliFunctionNotImplemented: return "CLI : Function not implemented";
     case S7Consts.errCliFirmwareNotSupported: return "CLI : Firmware not supported";
     case S7Consts.errCliDeviceNotSupported: return "CLI : Device type not supported";
+    case S7Consts.errTlsServerCertificateRejected: return "TLS : Server certificate rejected";
     case S7Consts.errOpenSSL: return "OPENSSL : OpenSSL error";
     case S7Consts.errInitSslResponse: return "S7COMMP : Init SSL response error";
     case S7Consts.errS7CommPlusLegacyAuthentication: return "S7COMMP : Legacy challenge authentication failed";

@@ -9,7 +9,7 @@ test('CPU identity decoding retains C# request/reply bytes, field boundaries, AS
   for (const v of cases) {
     const label = `${v.mode}/${v.argument}`;
     const calls = [], requests = []; let index = 0;
-    const session = { sessionId: 1, receivedPdu: new Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
+    const session = { sessionId: 1, checkResponse: () => 0, receivedPdu: new Reader(Buffer.alloc(0)), async sendFunctionAndWait(request) {
       const output = new Writer(); request.serialize(output); calls.push('send:' + output.build().toString('hex'));
       requests.push({ objectId: request.inObjectId, address: request.address });
       const reply = v.replies[index++]; assert.ok(reply, label);

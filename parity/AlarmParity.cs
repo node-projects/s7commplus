@@ -6,6 +6,29 @@ internal static class AlarmParity
 {
     internal static IEnumerable<object> Generate()
     {
+        const string first = "<AlarmClassList><AlarmClass Id='37' Name='Error' Prio='12'><DisplayName LCID='1031'>Fehler</DisplayName></AlarmClass></AlarmClassList>";
+        foreach (var second in new[] {
+            "<AlarmClassList><AlarmClass Id='35' Name='Warning'/><AlarmClass Id='37' Name='Error' Ack='true'><DisplayName LCID='1033'>Error</DisplayName><ShortName LCID='1031'>F</ShortName></AlarmClass></AlarmClassList>",
+            "<AlarmClassList><AlarmClass Id='37' Name='Conflict'/></AlarmClassList>",
+            "<AlarmClassList><AlarmClass Id='37' Name='Error'><DisplayName LCID='1031'>Conflict</DisplayName></AlarmClass></AlarmClassList>",
+            "<AlarmClassList><AlarmClass Id='65536' Name='Invalid'/></AlarmClassList>",
+            "<!DOCTYPE AlarmClassList><AlarmClassList/>"
+        }) {
+            var xml = new[] { first, second };
+            var parent = new PObject();
+            for (int i = 0; i < xml.Length; i++) {
+                var block = new PObject((uint)i + 1, Ids.DB_Class_Rid, 0);
+                block.AddAttribute(Ids.Block_AlarmDescription, new ValueBlobSparseArray(new Dictionary<uint, ValueBlobSparseArray.BlobEntry> {
+                    { 1, new ValueBlobSparseArray.BlobEntry { value = Encoding.UTF8.GetBytes(xml[i]) } }
+                }));
+                parent.AddObject(block);
+            }
+            var result = S7CommPlusAlarmClassParser.Parse(new[] { parent }, out var classes);
+            yield return new { kind = "alarmClassCatalog", xml, result, classes = classes.Select(c => new {
+                id = c.Id, name = c.Name, priority = c.Priority, ack = c.AcknowledgementRequired,
+                display = c.DisplayNames, shortNames = c.ShortNames
+            }) };
+        }
         foreach (var state in new[] { "none", "coming", "going", "both" })
         foreach (var language in new[] { 0, 1031, 1033, 999 })
         foreach (var messageType in new[] { 1, -1 }) {

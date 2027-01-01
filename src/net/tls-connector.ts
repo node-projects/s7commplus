@@ -1,13 +1,27 @@
 // Native backend for Net/IS7TlsConnector.cs. LGPL-3.0-or-later.
 import { Duplex } from 'node:stream';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { S7CommPlusClientOptions } from '../client-options.js';
 import { connect, type TLSSocket, type ConnectionOptions } from 'node:tls';
 import { S7Consts } from './errors.js';
 import { S7CommPlusErrorClassifier } from '../internal/error-classifier.js';
 
-export interface IS7TlsConnectorCallback {
+export interface IS7TlsInputCompletion {
+  completeInput(timeoutMilliseconds: number): Promise<void>;
+}
+export interface IS7TlsPlaintextCallback {
+  onPlaintextData(data: Buffer, dataLength: number): void;
+}
+export interface IS7TlsRecordCallback {
+  writeEncryptedData(data: Uint8Array, offset: number, count: number): Promise<void> | void;
+}
+export interface IS7TlsConnectorCallback extends Partial<IS7TlsPlaintextCallback>, Partial<IS7TlsRecordCallback> {
   writeData(data: Uint8Array, dataLength: number): Promise<void> | void;
   onDataAvailable(): void;
   onSslError(sslError: number, sslState: string): void;
+}
+export class TlsCertificateRejection extends Error {
+  constructor() { super('TLS server certificate rejected.'); }
 }
 export interface IS7TlsConnector {
   write(data: Uint8Array, dataLength: number): Promise<void>;
@@ -18,7 +32,7 @@ export interface IS7TlsConnector {
 }
 
 /** Both C# backend identifiers map to this single Node TLS implementation. */
-export class NodeTlsConnector implements IS7TlsConnector {
+export class NodeTlsConnector implements IS7TlsConnector, IS7TlsInputCompletion {
   private recordStream: Duplex | null = null;
   private secure: TLSSocket | null = null;
   private decryptedData: Buffer[] = [];
@@ -30,8 +44,27 @@ export class NodeTlsConnector implements IS7TlsConnector {
   private omsExporterSecret: Buffer | null = null;
   private pendingWrites = new Set<(error?: Error) => void>();
   writeTimeoutMilliseconds = 2000;
-  constructor(private readonly dataSink: IS7TlsConnectorCallback, private readonly options: ConnectionOptions = {}, private readonly endpoint = '') {
+  private readonly pin: Uint8Array | null;
+  private readonly validator: S7CommPlusClientOptions['serverCertificateValidator'];
+  constructor(private readonly dataSink: IS7TlsConnectorCallback, private readonly options: ConnectionOptions = {}, private readonly endpoint = '',
+    private readonly clientOptions?: S7CommPlusClientOptions) {
     if (dataSink == null) throw new TypeError('dataSink is required');
+    this.pin = clientOptions?.serverCertificateSha256Pin ?? null;
+    this.validator = clientOptions?.serverCertificateValidator ?? null;
+  }
+  private checkServerCertificate(): void {
+    if (!this.clientOptions) return;
+    const leaf = this.secure!.getPeerCertificate()?.raw;
+    this.clientOptions.observedServerCertificate = leaf ? Buffer.from(leaf) : null;
+    if (!this.pin && !this.validator) return;
+    if (!leaf?.length || (this.pin && (this.pin.length !== 32 ||
+      !timingSafeEqual(this.pin, createHash('sha256').update(leaf).digest())))) throw new TlsCertificateRejection();
+    if (this.validator) {
+      let accepted = false;
+      try { accepted = this.validator(Buffer.from(leaf)) === true; }
+      catch { /* User callback details must not appear in transport diagnostics. */ }
+      if (!accepted) throw new TlsCertificateRejection();
+    }
   }
   get socket(): TLSSocket | null { return this.secure; }
   private throwIfDisposed(): void { if (this.disposed) throw new Error('NodeTlsConnector is disposed.'); }
@@ -39,18 +72,33 @@ export class NodeTlsConnector implements IS7TlsConnector {
     this.throwIfDisposed();
     if (this.handshake) return this.handshake;
     this.recordStream = new Duplex({ read() {}, write: (chunk, _encoding, callback) => {
-      try { Promise.resolve(this.dataSink.writeData(chunk, chunk.length)).then(() => callback(), error => callback(error)); }
+      try {
+        const sent = this.dataSink.writeEncryptedData
+          ? this.dataSink.writeEncryptedData(chunk, 0, chunk.length)
+          : this.dataSink.writeData(chunk, chunk.length);
+        Promise.resolve(sent).then(() => callback(), error => callback(error));
+      }
       catch (error) { callback(error as Error); }
     }});
     this.recordStream.on('error', error => this.reportSslError(error));
-    this.secure = connect({ ...this.options, socket: this.recordStream, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3',
+    // Explicit pinning or custom validation can authenticate a self-signed PLC.
+    // Retain explicit CA / PKI checks when requested by the caller.
+    const customTrust = (this.pin || this.validator) && this.options.ca == null;
+    this.secure = connect({ ...this.options, rejectUnauthorized: this.options.rejectUnauthorized ?? !customTrust,
+      socket: this.recordStream, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3',
       ciphers: 'TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256' });
     this.secure.on('data', bytes => {
       if (this.disposed || this.readerStopped) return;
       // Match the C# connector's 8192-byte plaintext reader buffer.
       for (let offset = 0; offset < bytes.length && !this.disposed; offset += 8192) {
-        this.decryptedData.push(Buffer.from(bytes.subarray(offset, offset + 8192)));
-        try { this.dataSink.onDataAvailable(); }
+        const part = bytes.subarray(offset, offset + 8192);
+        try {
+          if (this.dataSink.onPlaintextData) this.dataSink.onPlaintextData(part, part.length);
+          else {
+            this.decryptedData.push(Buffer.from(part));
+            this.dataSink.onDataAvailable();
+          }
+        }
         catch (error) {
           // BouncyCastle's ReadDecryptedData catch exits its reader thread.
           this.readerStopped = true; this.reportSslError(error as Error); break;
@@ -72,8 +120,15 @@ export class NodeTlsConnector implements IS7TlsConnector {
         if (error) reject(error); else resolve();
       };
       const onConnect = () => {
-        try { this.omsExporterSecret = this.secure!.exportKeyingMaterial(32, 'EXPERIMENTAL_OMS', Buffer.alloc(0)); finish(); }
-        catch (error) { finish(error as Error); }
+        try {
+          this.checkServerCertificate();
+          this.omsExporterSecret = this.secure!.exportKeyingMaterial(32, 'EXPERIMENTAL_OMS', Buffer.alloc(0));
+          finish();
+        } catch (error) {
+          this.readerStopped = true;
+          finish(error as Error);
+          this.secure?.destroy();
+        }
       };
       const timer = timeoutMilliseconds > 0 ? setTimeout(() => {
         const error = new Error('TLS handshake timed out'); finish(error); this.reportSslError(error);
@@ -116,6 +171,20 @@ export class NodeTlsConnector implements IS7TlsConnector {
     if (!this.recordStream) throw new Error('TLS handshake has not started.');
     if (!Number.isInteger(dataLength) || dataLength < 0 || dataLength > data.length) throw new RangeError('Invalid TLS input length');
     this.recordStream.push(Buffer.from(data.subarray(0, dataLength)));
+  }
+  async completeInput(timeoutMilliseconds: number): Promise<void> {
+    const socket = this.secure, stream = this.recordStream;
+    if (!socket || !stream || this.readerStopped || socket.readableEnded || socket.destroyed) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        socket.off('end', finish); socket.off('close', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, Math.max(1, timeoutMilliseconds));
+      socket.once('end', finish); socket.once('close', finish);
+      stream.push(null);
+    });
   }
   receive(buffer: Uint8Array, bufferSize: number): number {
     this.throwIfDisposed();

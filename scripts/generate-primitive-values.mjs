@@ -53,7 +53,9 @@ for (const name of names) {
       : `return '<Value type ="${name}SparseArray">' + [...this.value].map(([k, v]) => '<Value key="' + k + '">' + ${format}(v) + '</Value>').join('') + '</Value>';`;
     output += `
 export class ${className} extends PValue {
-  readonly type = Datatype.${name};
+  readonly type = Datatype.${name};${className === 'ValueBool' ? `
+  private static readonly falseValue = Object.freeze(new ValueBool(false));
+  private static readonly trueValue = Object.freeze(new ValueBool(true));` : ''}
   ${['Real', 'LReal'].includes(name) ? `private storedValue: ${declaredType};\n  get value(): ${declaredType} { return this.storedValue; }` : `value: ${declaredType};`}
   constructor(value: ${declaredType}, flags = ${defaultFlags}) {
     super(flags);
@@ -70,7 +72,8 @@ export class ${className} extends PValue {
   toString(): string { ${nullable ? `const values = requireClrReference(${storage}); ` + diagnosticBody.replaceAll('this.value', 'values') : diagnosticBody.replaceAll('this.value', storage)} }
   static deserialize(buffer: Reader, flags: number | boolean = ${defaultFlags}, disableVlq = false): ${className} {
     if (typeof flags === 'boolean') throw new TypeError('Concrete value decoders require flags; use PValue.deserialize for a complete header');
-    ${decode}
+    ${decode}${className === 'ValueBool' ? `
+    if (flags === 0) return value ? ValueBool.trueValue : ValueBool.falseValue;` : ''}
     return new ${className}(value, flags);
   }
 }

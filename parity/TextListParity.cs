@@ -18,6 +18,35 @@ internal static class TextListParity
         foreach (var language in new[] { 1031, 1033, 0 })
             yield return new { kind = "textListResolve", name, value = value.ToString(), language, text = catalog.ResolveText(name, value, language) };
 
+        var proDiag = Enumerable.Range(0x8200, 4)
+            .Select(id => new S7CommPlusTextList(id, 0, S7CommPlusTextListScope.LanguageIndependent,
+                new[] { new S7CommPlusTextListEntry(2, 2, id.ToString("X")) })).ToArray();
+        var names = new Dictionary<string, int> {
+            ["SYSTEM_Global_ProDiag_SupervisionCategories"] = 0x8203,
+            ["Project_20261226_1"] = 0x8201,
+            ["33280"] = 0x8202
+        };
+        foreach (var custom in new[] { false, true }) {
+            var named = new S7CommPlusTextListCatalog(new[] { 1031 }, proDiag, custom ? names : null);
+            foreach (var name in new[] { "SYSTEM_Global_ProDiag_SupervisionCategories", "SYSTEM_Global_ProDiag_SupervisionSubCategories1",
+                "SYSTEM_Global_ProDiag_SupervisionSubCategories2", "SYSTEM_Global_ProDiag_SupervisionTypes",
+                "system_global_prodiag_supervisiontypes", "Project_20261226_1", "Project_20261226_33280", "33280" })
+                yield return new { kind = "textListName", name, custom, text = named.ResolveText(name, 2, 1031) };
+        }
+
+        var large = Enumerable.Range(-16, 33).Select(i => new S7CommPlusTextListEntry(i * 2, i * 2, (i * 2).ToString())).ToList();
+        foreach (var mixed in new[] { false, true }) {
+            if (mixed) {
+                large.Insert(0, new S7CommPlusTextListEntry(-32, 32, "Range"));
+                large.Add(new S7CommPlusTextListEntry(0, 0, "Duplicate"));
+            }
+            var list = new S7CommPlusTextList(1, 1031, S7CommPlusTextListScope.LanguageSpecific, large);
+            foreach (var value in Enumerable.Range(-33, 67).Append(int.MinValue).Append(int.MaxValue)) {
+                var match = list.TryResolve(value, out var text);
+                yield return new { kind = "textListLarge", value, mixed, match, text };
+            }
+        }
+
         foreach (var legacy in new[] { false, true }) {
             using var lt = new MemoryStream(); using var et = new MemoryStream(); using var st = new MemoryStream();
             var l = new BinaryWriter(lt); var e = new BinaryWriter(et); var s = new BinaryWriter(st);

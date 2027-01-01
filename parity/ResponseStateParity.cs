@@ -49,7 +49,7 @@ internal static class ResponseStateParity
             foreach (var reuse in new[] { false, true })
             foreach (var length in Enumerable.Range(0, source.Length + 1))
             {
-                var response = (IS7pResponse)Activator.CreateInstance(type, (byte)2)!;
+                var response = ProtocolResponseDecodeParity.Create(type);
                 response.WithIntegrityId = name != "ExploreResponse" || (bool)Property(fixture, "integrity");
                 var deserialize = type.GetMethod("Deserialize")!;
                 if (reuse) { using var seed = new MemoryStream(source); deserialize.Invoke(response, new object[] { seed }); }
@@ -61,7 +61,7 @@ internal static class ResponseStateParity
                 yield return new { kind = "responseState", name, reuse, seedHex = Convert.ToHexString(source).ToLowerInvariant(), hex = Convert.ToHexString(input.ToArray()).ToLowerInvariant(),
                     integrity = response.WithIntegrityId, rejected, consumed, position = input.Position, retained, expected = State(response) };
             }
-            var fresh = (IS7pResponse)Activator.CreateInstance(type, (byte)2)!;
+            var fresh = ProtocolResponseDecodeParity.Create(type);
             yield return new { kind = "responseInitialization", name, expected = State(fresh) };
         }
     }

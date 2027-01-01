@@ -76,5 +76,6 @@ test('public EUC-JP retains C# kana, 0x8F fallback and byte-based STRING limits'
   const tag = new PlcTagString('Test', new ItemAddress(), 123, 8); tag.setStringEncoding('euc-jp'); tag.value = 'ｶﾀｶﾅ';
   assert.deepEqual(tag.getWriteValue().getValue(), [8, 8, 0x8e, 0xb6, 0x8e, 0xc0, 0x8e, 0xb6, 0x8e, 0xc5]);
   tag.processReadResult(tag.getWriteValue(), 0n); assert.equal(tag.value, 'ｶﾀｶﾅ');
-  tag.value = 'ｶﾀｶﾅｶ'; assert.throws(() => tag.getWriteValue());
+  assert.throws(() => { tag.value = 'ｶﾀｶﾅｶ'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
+  assert.equal(tag.value, 'ｶﾀｶﾅ');
 });

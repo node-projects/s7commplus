@@ -1,4 +1,4 @@
-export { S7CommPlusClient, S7CommPlusError } from './client.js';
+export { S7CommPlusClient, S7CommPlusError, S7CommPlusWriteProgress } from './client.js';
 export type { ClientOptions, ReadResult, WriteResult, WriteItem } from './client.js';
 export { ItemAddress } from './address.js';
 export { Datatype, Ids, Softdatatype, Functioncode, ElementID, Opcode, ProtocolVersion, AccessLevel, LegitimationType } from './constants.js';
@@ -84,3 +84,8 @@ export * from './internal/protocol-constants.js';
 export { RuntimeCompatibility } from './compatibility/runtime-compatibility.js';
 
 export * from './trace-models.js';
+export * from './symbol-browser.js';
+export * from './browse-node.js';
+export * from './memory-area.js';
+export { S7CommPlusDbMember } from './db-members.js';
+export * from './alarming/alarm-class.js';

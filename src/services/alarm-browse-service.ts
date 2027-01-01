@@ -10,10 +10,16 @@ import { S7CommPlusProtocolRequests } from '../internal/protocol-requests.js';
 import { ExploreRequest } from '../core/explore-request.js';
 import { Ids } from '../constants.js';
 import { S7CommPlusAlarm } from '../alarming/alarm.js';
+import { S7CommPlusAlarmClassParser } from '../alarming/alarm-class-parser.js';
 
 export class S7CommPlusAlarmBrowseService {
   private readonly requests: S7CommPlusProtocolRequests;
   constructor(session: IS7CommPlusProtocolSession) { this.requests = new S7CommPlusProtocolRequests(session); }
+  async getAlarmClasses() {
+    const { result, response } = await this.requests.explore(Ids.NativeObjects_thePLCProgram_Rid, [Ids.Block_AlarmDescription]);
+    if (result !== 0 || !response?.objects) return { result: result || S7Consts.errIsoInvalidPDU, classes: [] };
+    return S7CommPlusAlarmClassParser.parse(response.objects);
+  }
   async exploreASAlarms(alarms: Map<bigint, AlarmData>, languageId: number): Promise<number> {
     let reply = await this.requests.explore(0x8a7e0000, null);
     if (reply.result !== 0) return reply.result;

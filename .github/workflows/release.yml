@@ -30,7 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Validate the release version
@@ -55,23 +54,35 @@ jobs:
       - run: npm ci
       - run: npm run check:release
       - name: Check the matching C# release source
-        run: node scripts/csharp-provenance.mjs --verify-root
+        env:
+          REVIEWED_COMMIT: ${{ steps.source.outputs.commit }}
+          OVERLAY: ${{ steps.source.outputs.overlay }}
+        run: |
+          test "$OVERLAY" = false
+          test "$(git -C csharp-source rev-parse HEAD)" = "$REVIEWED_COMMIT"
+          node scripts/csharp-provenance.mjs --verify-root
       - name: Generate current C# vectors for prepack checks
         run: dotnet run --project parity/S7CommPlusDriver.NodeParity.csproj --configuration Release -- test/parity-vectors.json
       - name: Pack and verify the release
         id: artifact
         run: |
+          npm install --global npm@12.2.0
           npm pack --json --pack-destination . > npm-pack.json
           node scripts/release-artifact.mjs npm-pack.json
-      - name: Publish the exact tarball to npm
+      - name: Check for an identical npm release before retrying
+        id: registry
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
-          NPM_TARBALL: ${{ steps.artifact.outputs.tarball }}
-        run: npm publish "$NPM_TARBALL" --access public --tag "$NPM_TAG"
-      - name: Attach the published tarball to this GitHub release
+          INTEGRITY: ${{ steps.artifact.outputs.integrity }}
+        run: node scripts/check-registry.mjs
+      - name: Attach the verified npm tarball to this GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           NPM_TARBALL: ${{ steps.artifact.outputs.tarball }}
         run: gh release upload "$RELEASE_TAG" "$NPM_TARBALL" --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish the attached tarball through npm trusted publishing
+        if: steps.registry.outputs.published != 'true'
+        env:
+          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
+          NPM_TARBALL: ${{ steps.artifact.outputs.tarball }}
+        run: npm publish "$NPM_TARBALL" --access public --tag "$NPM_TAG" --provenance

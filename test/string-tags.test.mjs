@@ -31,9 +31,9 @@ test('STRING and CHAR match C# encoded storage limits, substitution and round-tr
       if (v.threw) assert.throws(() => { tag.value = String.fromCharCode(v.unit); }); else tag.value = String.fromCharCode(v.unit);
       assert.equal(tag.value.charCodeAt(0), v.stored); assert.equal(tag.getWriteValue().getValue(), v.encoded);
     } else {
-      const tag = new PlcTagString('Test', new ItemAddress(), 123, 8); tag.setStringEncoding(v.encoding); tag.value = v.text;
-      if (v.threw) assert.throws(() => tag.getWriteValue());
-      else { const wire = tag.getWriteValue(), writer = new Writer(); wire.serialize(writer); assert.equal(writer.build().toString('hex'), v.hex); tag.processReadResult(wire, 0n); }
+      const tag = new PlcTagString('Test', new ItemAddress(), 123, 8); tag.setStringEncoding(v.encoding);
+      if (v.threw) assert.throws(() => { tag.value = v.text; }, { name: 'ArgumentOutOfRangeException' });
+      else { tag.value = v.text; const wire = tag.getWriteValue(), writer = new Writer(); wire.serialize(writer); assert.equal(writer.build().toString('hex'), v.hex); tag.processReadResult(wire, 0n); }
       assert.equal(tag.value, v.value); assert.equal(tag.quality, v.quality); assert.equal(tag.toString(), v.diagnostic);
     }
   }
@@ -45,9 +45,10 @@ test('STRING arrays match C# fixed storage, per-element encoding and malformed r
   for (const v of vectors) {
     const tag = new PlcTagStringArray('Test', new ItemAddress(), 123, 8);
     if (v.kind === 'stringArrayTag') {
-      tag.setStringEncoding(v.encoding); tag.value = v.texts;
-      if (v.writeThrew) assert.throws(() => tag.getWriteValue());
+      tag.setStringEncoding(v.encoding);
+      if (v.setterThrew) assert.throws(() => { tag.value = v.texts; }, { name: 'ArgumentOutOfRangeException' });
       else {
+        tag.value = v.texts;
         const wire = tag.getWriteValue(), writer = new Writer(); wire.serialize(writer);
         assert.equal(writer.build().toString('hex'), v.hex);
         if (v.readThrew) assert.throws(() => tag.processReadResult(wire, 0n)); else tag.processReadResult(wire, 0n);
@@ -57,7 +58,8 @@ test('STRING arrays match C# fixed storage, per-element encoding and malformed r
       if (v.threw) assert.throws(() => tag.processReadResult(new ValueUSIntArray(v.bytes), 0n));
       else tag.processReadResult(new ValueUSIntArray(v.bytes), 0n);
     }
-    assert.deepEqual(tag.value, v.value); assert.equal(tag.quality, v.quality); assert.equal(tag.toString(), v.diagnostic);
+    assert.deepEqual(tag.value, v.value); assert.equal(tag.quality, v.quality);
+    if (v.setterThrew) assert.throws(() => tag.toString()); else assert.equal(tag.toString(), v.diagnostic);
   }
 });
 

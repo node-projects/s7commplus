@@ -24,12 +24,13 @@ export class ExploreRequest implements IS7pRequest {
   serialize(buffer: Writer): number {
     const start = buffer.length;
     buffer.bytes(header(this.functionCode, this.sequenceNumber, this.sessionId, this.transportFlags).build());
-    buffer.u32(this.exploreId).vlq(this.exploreRequestId).u8(this.exploreChildsRecursive).u8(1).u8(this.exploreParents);
+    buffer.u32(this.exploreId).vlq(this.exploreRequestId).u8(this.exploreChildsRecursive).u8(this.withIntegrityId ? 1 : 0).u8(this.exploreParents);
     if (this.filterData !== null) { buffer.u8(1); this.filterData.serialize(buffer); }
     buffer.u8(0).vlq(this.addressList.length);
     for (const id of this.addressList) buffer.vlq(id);
     if (this.withIntegrityId) buffer.vlq(this.integrityId);
-    buffer.u32(0).u8(0);
+    buffer.u32(0);
+    if (this.withIntegrityId) buffer.u8(0);
     return buffer.length - start;
   }
   toString(): string {

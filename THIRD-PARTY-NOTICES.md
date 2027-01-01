@@ -14,7 +14,7 @@ The native Iso2022Encoding HZ/Japanese/Korean mode transitions, designation/esca
 
 The native GB18030 codec's sequence classification, supplementary range arithmetic and malformed-input recovery follow System.Text.GB18030Encoding in dotnet/runtime (https://github.com/dotnet/runtime/blob/main/src/libraries/System.Text.Encoding.CodePages/src/System/Text/GB18030Encoding.cs), licensed under MIT. Copyright (c) .NET Foundation and Contributors. The MIT permission and warranty terms below also apply to this derived code.
 
-The native legacy cryptographic helpers, default public-key store, and bundled public-key resources are derived from HarpoS7 1.1.4, commit 19411a787fe32072af5eec8be26fbb9ed383abb3 (https://github.com/bonk-dev/HarpoS7).
+The native legacy cryptographic helpers, default public-key store, and bundled public-key resources are derived from HarpoS7 1.1.4, commit 19411a787fe32072af5eec8be26fbb9ed383abb3 (https://github.com/bonk-dev/HarpoS7). Version 1.2.0 (151b046053fd0f31c1ac06212fafc032f4ab25e0) adds assembly signing and leaves these implementations unchanged.
 
 Copyright © 2024 bonk
 

@@ -79,7 +79,6 @@ export class MsgSocket {
     // A read can outlive an async write. Return this operation's result rather
     // than an unrelated operation's latest public LastError value.
     let result = 0;
-    this.lastError = 0;
     if (!this.connected) return this.lastError = S7Consts.errTCPNotConnected;
     const socket = this.tcpSocket!;
     while (result === 0 && bytesReadTotal < size) {
@@ -102,7 +101,6 @@ export class MsgSocket {
   }
   async send(buffer: Uint8Array, size: number): Promise<number> {
     let result = 0;
-    this.lastError = 0;
     if (!this.connected) return this.lastError = S7Consts.errTCPNotConnected;
     const socket = this.tcpSocket!;
     try {

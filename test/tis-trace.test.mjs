@@ -63,6 +63,17 @@ test('trace service creates both objects, enables credit, decodes notification a
   await service.delete(200); assert.deepEqual(calls.filter(c => c[0] === 'delete'), [['delete', 200]]);
   assert.equal(await service.delete(200), 0); assert.notEqual((await service.waitForNotifications(200, 50)).result, 0);
 });
+test('inactive trace creation retains notification credit without activating the job', async () => {
+  const service = new S7CommPlusTisTraceSubscriptionService({ sessionId2: 2 });
+  const ids = [[100], [200, 201]], writes = [];
+  service.requests.createObject = async () => ({ result: 0, response: { returnValue: 0n, objectIds: ids.shift() } });
+  service.requests.setVariableAcknowledged = async (id, attr, value) => { writes.push([id, attr, value.getValue()]); return 0; };
+  const input = Object.assign(request(), { activateOnCreate: false }).clone();
+  assert.deepEqual(await service.create(input), { result: 0, jobObjectId: 100, subscriptionObjectId: 200 });
+  assert.deepEqual(writes, [[201, Ids.TisSubscriptionRef_IncrementNotificationCredit, 1]]);
+  assert.equal(input.lastLifecycleStage, 'installed inactive');
+});
+
 test('trace creation cleans up an allocated job on subscription rejection', async () => {
   const deleted = [], service = new S7CommPlusTisTraceSubscriptionService({ sessionId: 1, sessionId2: 2,
     async deleteObject(id) { deleted.push(id); return 0; } });

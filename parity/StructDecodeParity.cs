@@ -27,6 +27,8 @@ internal static class StructDecodeParity
                 ("duplicate", (byte)0, Join(Id(42), Count(7), Header(0, Datatype.USInt), new byte[] { 1 }, Count(7), Header(0, Datatype.USInt), new byte[] { 2 }, Count(0))),
                 ("packedHigh", (byte)0, Packed(0x90000001, 2)),
                 ("packedLow", (byte)0, Packed(0x02000001, 1026)),
+                ("packedDtlArray", (byte)0x10, Join(Id(0x02000043), new byte[8], Count(1027), Count(12), Count(24),
+                    Enumerable.Range(0, 24).Select(i => (byte)i).ToArray())),
                 ("array", (byte)0x10, Join(Count(2), plain, Packed(0x90000001, 2))),
                 ("addressArray", (byte)0x20, Join(Count(1), plain)),
                 ("emptyArray", (byte)0x10, Count(0))

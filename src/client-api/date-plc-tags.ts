@@ -105,30 +105,32 @@ export class PlcTagDTL extends PlcTag {
   }
   processReadResult(valueObj: unknown, error: bigint): void {
     this.lastReadError = error;
-    if (PlcTag.checkErrorAndType(error, valueObj, ValueStruct) === 0) {
-      const structure = valueObj as ValueStruct;
-      this.dtlInterfaceTimestamp = structure.packedStructInterfaceTimestamp;
-      if (structure.getValue() === 0x02000043) {
-        const element = structure.getStructElement(0x02000043);
-        if (requireClrReference(element).constructor === ValueByteArray) {
-          const bytes = (element as ValueByteArray).getValue();
-          const year = readClrArrayElement(bytes, 0) * 256 + readClrArrayElement(bytes, 1);
-          this.valueNanosecond = readClrArrayElement(bytes, 8) * 16777216 + readClrArrayElement(bytes, 9) * 65536
-            + readClrArrayElement(bytes, 10) * 256 + readClrArrayElement(bytes, 11);
-          this.value = createClrDateTime(year, readClrArrayElement(bytes, 2), readClrArrayElement(bytes, 3),
-            readClrArrayElement(bytes, 5), readClrArrayElement(bytes, 6), readClrArrayElement(bytes, 7));
-          this.quality = 0xc0;
-        } else this.quality = 0;
-      } else this.quality = 0;
-    } else this.quality = 0;
+    if (valueObj instanceof ValueStructArray) {
+      const elements = requireClrReference(valueObj.getValue());
+      if (elements.length === 1) valueObj = elements[0];
+    }
+    if (PlcTag.checkErrorAndType(error, valueObj, ValueStruct) !== 0) { this.quality = 0; return; }
+    const structure = valueObj as ValueStruct;
+    const element = structure.getValue() === ValueStruct.dtlTypeId && structure.tryGetStructElement(ValueStruct.dtlTypeId);
+    if (!(element instanceof ValueByteArray)) { this.quality = 0; return; }
+    const bytes = requireClrReference(element.getValue());
+    if (bytes.length !== ValueStruct.dtlSize) { this.quality = 0; return; }
+    const year = bytes[0] * 256 + bytes[1];
+    this.valueNanosecond = bytes[8] * 16777216 + bytes[9] * 65536 + bytes[10] * 256 + bytes[11];
+    this.value = createClrDateTime(year, bytes[2], bytes[3], bytes[5], bytes[6], bytes[7]);
+    this.dtlInterfaceTimestamp = structure.packedStructInterfaceTimestamp;
+    this.quality = 0xc0;
   }
   getWriteValue(): ValueStruct {
-    const structure = new ValueStruct(0x02000043);
+    const structure = new ValueStruct(ValueStruct.dtlTypeId);
     structure.packedStructInterfaceTimestamp = this.dtlInterfaceTimestamp;
+    structure.addStructElement(ValueStruct.dtlTypeId, new ValueByteArray(this.getPackedValueBytes()));
+    return structure;
+  }
+  getPackedValueBytes(): number[] {
     const date = new Date(Number((this.value - unixEpochTicks) / 10000n)), ns = this.valueNanosecond;
-    const bytes = [date.getUTCFullYear() >>> 8, date.getUTCFullYear() & 255, date.getUTCMonth() + 1, date.getUTCDate(), 0,
+    return [date.getUTCFullYear() >>> 8, date.getUTCFullYear() & 255, date.getUTCMonth() + 1, date.getUTCDate(), 0,
       date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds(), ns >>> 24, (ns >>> 16) & 255, (ns >>> 8) & 255, ns & 255];
-    structure.addStructElement(0x02000043, new ValueByteArray(bytes)); return structure;
   }
   toString(): string {
     const date = new Date(Number((this.value - unixEpochTicks) / 10000n));
@@ -222,9 +224,16 @@ export class PlcTagDTLArray extends PlcTag {
   }
   getWriteValue(): ValueStructArray {
     this.normalizeAndValidateCompanionArrays();
-    const structs = new Array<ValueStruct>(this.value.length);
-    for (let index = 0; index < this.value.length; index++) structs[index] = this.createElementForWrite(index).getWriteValue();
-    return new ValueStructArray(structs);
+    if (!this.value.length) return new ValueStructArray([]);
+    const first = this.createElementForWrite(0), timestamp = first.dtlInterfaceTimestamp;
+    const payload: number[] = [];
+    for (let index = 0; index < this.value.length; index++) {
+      const element = index === 0 ? first : this.createElementForWrite(index);
+      if (element.dtlInterfaceTimestamp !== timestamp) throw Object.assign(
+        new Error(`A packed write for DTL array tag '${this.name}' requires the same interface timestamp for every element.`), { name: 'InvalidOperationException' });
+      payload.push(...element.getPackedValueBytes());
+    }
+    return new ValueStructArray(timestamp, payload);
   }
   override completeAggregateRead(itemError: bigint): void {
     super.completeAggregateRead(itemError);

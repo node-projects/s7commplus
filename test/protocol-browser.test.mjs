@@ -59,7 +59,7 @@ test('protocol browse acquires instance type IDs, skips item errors and builds C
       assert.equal(children, 1); assert.equal(parents, 0); calls.push(id);
       if (id === d.Ids.NativeObjects_thePLCProgram_Rid) {
         assert.deepEqual(attributes, [d.Ids.ObjectVariableTypeName, d.Ids.Block_BlockNumber, d.Ids.ASObjectES_Comment]);
-        return { result: 0, response: { objects: [program()] } };
+        return { result: 0, response: { objects: [program()], returnValue: 0n } };
       }
       assert.equal(id, d.Ids.ObjectOMSTypeInfoContainer); assert.equal(attributes, null);
       return { result: 0, response: { objects: [metadata(vector)] } };
@@ -78,7 +78,7 @@ test('protocol browse propagates each acquisition failure without returning part
       assert.equal(stage++, 1);
       return { result: failedStage === 1 ? 77 : 0, values: [new d.ValueRID(1), null], errors: [0n, 1n] };
     } });
-    browser.requests.explore = async () => ({ result: stage++ === failedStage ? 77 : 0, response: { objects: [program()] } });
+    browser.requests.explore = async () => ({ result: stage++ === failedStage ? 77 : 0, response: { objects: [program()], returnValue: 0n } });
     assert.deepEqual(await browser.browse(), { result: 77, varInfoList: [] });
     assert.equal(stage, failedStage + 1);
   }

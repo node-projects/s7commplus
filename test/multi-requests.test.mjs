@@ -22,6 +22,7 @@ test('multi-variable requests match C# symbolic, raw, object-local and session-s
       request.setSessionSetupData(0x12345678, version);
     }
     const writer = new d.Writer();
+    if (v.input === 'read') assert.equal(request.getSerializedLength(), v.length);
     assert.equal(request.serialize(writer), v.length);
     assert.equal(writer.build().toString('hex'), v.hex, v.input);
     assert.equal(request.toString().replaceAll('\r\n', '\n'), v.diagnostic, v.input);
@@ -39,4 +40,36 @@ test('ItemAddress exposes C#-named address operations', () => {
   assert.throws(() => address.getLocalId(3), RangeError);
   address.setAccessAreaToDatablock(65537);
   assert.equal(address.accessArea, 0x8a0e0001);
+});
+
+test('read batching sizes mutable addresses accurately and omits the CRC without changing it', () => {
+  const read = new d.GetMultiVariablesRequest(2), write = new d.SetMultiVariablesRequest(2);
+  const address = d.ItemAddress.parse('8A0E0001.2');
+  read.addressList.push(address);
+  write.addressListVar.push(address);
+  write.valueList.push(new d.ValueBool(true));
+  for (const boundary of [0, 127, 128, 16383, 16384, 2097152, 268435456, 0xffffffff]) {
+    address.symbolCrc = boundary;
+    address.lid.push(boundary);
+    for (const request of [read, write]) for (const plaintext of [true, false]) {
+      request.integrityId = boundary;
+      request.omitSymbolCrc = plaintext;
+      request.withIntegrityId = !plaintext;
+      const writer = new d.Writer();
+      request.serialize(writer);
+      if (request === read) {
+        assert.equal(read.getSerializedLength(), writer.length);
+        const widest = new d.Writer();
+        read.integrityId = 0xffffffff;
+        read.serialize(widest);
+        read.integrityId = boundary;
+        assert.equal(read.getSerializedLength(0xffffffff), widest.length);
+      }
+      const reader = new d.Reader(writer.build());
+      reader.offset = 18;
+      reader.count(); reader.count();
+      assert.equal(reader.count(), plaintext ? 0 : boundary);
+      assert.equal(address.symbolCrc, boundary);
+    }
+  }
 });

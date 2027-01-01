@@ -1,5 +1,6 @@
 import { Ids } from './constants.js';
 import { integer, Writer } from './binary.js';
+import { S7p } from './core/s7p.js';
 import { EOL } from 'node:os';
 import { isNullOrWhiteSpace } from './internal/string-compatibility.js';
 
@@ -108,7 +109,16 @@ export class ItemAddress {
   }
   getNumberOfFields(): number { return this.fieldCount; }
   setAccessAreaToDatablock(number: number): void { this.accessArea = (number & 0xffff) + 0x8a0e0000; }
-  serialize(buffer: Writer): number { const start = buffer.length; this.encode(buffer); return buffer.length - start; }
+  getSerializedLength(omitSymbolCrc = false): number {
+    let length = S7p.getUInt32VlqLength(omitSymbolCrc ? 0 : this.symbolCrc)
+      + S7p.getUInt32VlqLength(this.accessArea) + S7p.getUInt32VlqLength(this.localIdCount + 1)
+      + S7p.getUInt32VlqLength(this.accessSubArea);
+    for (let index = 0; index < this.localIdCount; index++) length += S7p.getUInt32VlqLength(this.getLocalId(index));
+    return length;
+  }
+  serialize(buffer: Writer, omitSymbolCrc = false): number {
+    const start = buffer.length; this.encode(buffer, omitSymbolCrc); return buffer.length - start;
+  }
   toString(): string {
     let text = '<ItemAddress>' + EOL + '<SymbolCrc>' + this.symbolCrc + '</SymbolCrc>' + EOL
       + '<AccessArea>' + this.accessArea + '</AccessArea>' + EOL + '<NumberOfIDs>' + (this.localIdCount + 1)
@@ -117,8 +127,8 @@ export class ItemAddress {
     return text + '</ItemAddress>' + EOL;
   }
   get fieldCount(): number { return 4 + this.localIdCount; }
-  encode(w = new Writer()): Writer {
-    w.vlq(this.symbolCrc).vlq(this.accessArea).vlq(this.localIdCount + 1).vlq(this.accessSubArea);
+  encode(w = new Writer(), omitSymbolCrc = false): Writer {
+    w.vlq(omitSymbolCrc ? 0 : this.symbolCrc).vlq(this.accessArea).vlq(this.localIdCount + 1).vlq(this.accessSubArea);
     for (let index = 0; index < this.localIdCount; index++) w.vlq(this.getLocalId(index));
     return w;
   }

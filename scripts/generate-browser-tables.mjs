@@ -13,7 +13,7 @@ for (const line of sizeBody.split(/\r?\n/)) {
   const ret = line.match(/^\s*return (\d+);/);
   if (ret) { for (const name of cases) sizes.push(`  [Softdatatype.${name}, ${ret[1]}],`); cases = []; }
   // Strings have length-dependent sizes and are handled by the browser itself.
-  if (line.includes('UnspecifiedOffsetinfo1 +')) cases = [];
+  if (line.includes('MaxStringLength() +')) cases = [];
 }
 const supported = [...supportedBody.matchAll(/case Softdatatype\.(\w+):/g)].map(m => `  Softdatatype.${m[1]},`);
 if (sizes.length < 60 || supported.length < 60) throw Error('Unexpected C# browser datatype coverage');

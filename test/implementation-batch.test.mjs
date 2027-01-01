@@ -52,7 +52,7 @@ test('metadata scalar null and empty blob helpers match the production C# method
     assert.equal(result, v.result);
   }
 });
-test('structure acquisition retains C# nullable traversal and empty collection faults', async () => {
+test('structure acquisition retains C# null handling and reports unavailable metadata on empty results', async () => {
   const rows = cases('completionStructure'); assert.equal(rows.length, 8);
   for (const v of rows) {
     const root = new PObject(1, 1), child = new PObject(2, 2), grandchild = new PObject(3, 3);

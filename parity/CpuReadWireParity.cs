@@ -75,7 +75,7 @@ internal static class CpuReadWireParity
             for (var i = 0; i < 10; i += 2) values[i] = new ValueDInt(i % 4 == 0 ? 0 : -1);
         if (mode == "allUnsupported") values = Enumerable.Range(0, 10).Select(_ => (PValue)new ValueBool(true)).ToArray();
         if (mode == "partial") { values[0] = new ValueDInt(0); values[2] = new ValueDInt(-1); values[5] = new ValueDInt(-5); values[7] = new ValueDInt(150); }
-        var session = new TisTraceParity.Session(); var replies = new List<object>(); var requests = new List<object>();
+        var session = new TisTraceParity.Session { CheckResult = 0 }; var replies = new List<object>(); var requests = new List<object>();
         session.OnRequest = request => {
             var streamed = (GetVarSubstreamedRequest)request; var current = Array.IndexOf(addresses, streamed.Address);
             if (current < 0) throw new InvalidOperationException("Unexpected CPU address");

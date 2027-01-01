@@ -32,13 +32,13 @@ internal static class StringTagParity
         foreach (var encoding in new[] { "iso-8859-1", "us-ascii", "utf-8", "utf-16", "utf-16BE", "utf-32", "utf-32BE", "windows-1252" })
         foreach (var texts in new[] { Array.Empty<string>(), new[] { "" }, new[] { "A", "Grüße", "😀" }, new[] { "測試", "ŒŁĀ’€" } })
         {
-            var tag = new PlcTagStringArray("Test", new ItemAddress(), 123, 8); tag.SetStringEncoding(encoding); tag.Value = texts;
-            bool writeThrew = false, readThrew = false; var hex = "";
+            var tag = new PlcTagStringArray("Test", new ItemAddress(), 123, 8); tag.SetStringEncoding(encoding);
+            bool setterThrew = false, readThrew = false; var hex = "";
             PValue wire = null;
-            try { wire = tag.GetWriteValue(); using var stream = new MemoryStream(); wire.Serialize(stream); hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant(); }
-            catch (IndexOutOfRangeException) { writeThrew = true; }
+            try { tag.Value = texts; } catch (ArgumentOutOfRangeException) { setterThrew = true; }
+            if (!setterThrew) { wire = tag.GetWriteValue(); using var stream = new MemoryStream(); wire.Serialize(stream); hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant(); }
             if (wire != null) { try { tag.ProcessReadResult(wire, 0); } catch (Exception) { readThrew = true; } }
-            yield return new { kind = "stringArrayTag", encoding, texts, writeThrew, readThrew, hex, value = tag.Value, quality = tag.Quality, diagnostic = tag.ToString() };
+            yield return new { kind = "stringArrayTag", encoding, texts, setterThrew, readThrew, hex, value = tag.Value, quality = tag.Quality, diagnostic = setterThrew ? null : tag.ToString() };
         }
         foreach (var bytes in new byte[][] { Array.Empty<byte>(), new byte[] { 4 }, new byte[] { 4, 1, 65 }, new byte[] { 0, 0 }, new byte[] { 1, 2, 65, 0, 0 }, new byte[] { 1, 1, 65, 4 }, new byte[] { 2, 3, 65 }, new byte[] { 4, 0, 0, 0, 0, 0, 1, 1, 66 }, new byte[] { 9, 9, 65, 65, 65, 65, 65, 65, 65, 65, 65 } })
         {
@@ -49,10 +49,10 @@ internal static class StringTagParity
         foreach (var encoding in new[] { "iso-8859-1", "us-ascii", "utf-8", "utf-16", "utf-16BE", "utf-32", "utf-32BE", "windows-1252" })
         foreach (var text in new[] { "", "A", "Grüße", "測試", "😀", "ŒŁĀ’€" })
         {
-            var tag = new PlcTagString("Test", new ItemAddress(), 123, 8); tag.SetStringEncoding(encoding); tag.Value = text;
+            var tag = new PlcTagString("Test", new ItemAddress(), 123, 8); tag.SetStringEncoding(encoding);
             bool threw = false; var hex = "";
-            try { var wire = tag.GetWriteValue(); using var stream = new MemoryStream(); wire.Serialize(stream); hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant(); tag.ProcessReadResult(wire, 0); }
-            catch (IndexOutOfRangeException) { threw = true; }
+            try { tag.Value = text; } catch (ArgumentOutOfRangeException) { threw = true; }
+            if (!threw) { var wire = tag.GetWriteValue(); using var stream = new MemoryStream(); wire.Serialize(stream); hex = Convert.ToHexString(stream.ToArray()).ToLowerInvariant(); tag.ProcessReadResult(wire, 0); }
             yield return new { kind = "stringTag", encoding, text, threw, hex, value = tag.Value, quality = tag.Quality, diagnostic = tag.ToString() };
         }
         foreach (var encoding in new[] { "iso-8859-1", "us-ascii", "utf-8", "windows-1252" })

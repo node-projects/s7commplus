@@ -30,9 +30,9 @@ test('supported firmware selects legacy and modern schemes at C# family threshol
 });
 
 test('firmware parsing matches actual C# classification for Unicode, line endings and Int32 overflow', () => {
-  const cases = vectors.filter(vector => vector.kind === 'legitimationFirmwareClassification'); assert.equal(cases.length, 24);
+  const cases = vectors.filter(vector => vector.kind === 'legitimationFirmwareClassification'); assert.equal(cases.length, 54);
   for (const vector of cases) {
-    const result = NativeProtocolSession.parseLegitimationFirmware(vector.version);
+    const result = NativeProtocolSession.parseLegitimationFirmware(vector.version, vector.allowOldFirmware);
     assert.equal(result.result, vector.supported ? 0 : vector.result, JSON.stringify(vector.version));
   }
 });

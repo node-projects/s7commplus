@@ -215,6 +215,7 @@ export const Ids = {
   "DB_ValueActual": 2550,
   "DB_InitialChanged": 2551,
   "DB_Class_Rid": 2574,
+  "TechnologyObjectDB_Class_Rid": 4600,
   "FB_Class_Rid": 2578,
   "FC_Class_Rid": 2579,
   "FunctionalObject_Code": 2580,
@@ -327,6 +328,7 @@ export const Ids = {
   "STAI_MessageType": 7770,
   "STAI_HmiInfo": 7771,
   "STAI_InitFbState": 7772,
+  "Block_AlarmDescription": 7853,
   "MultipleSTAI_Class_Rid": 7854,
   "MultipleSTAI_itsSDiagCont": 7855,
   "MultipleSTAI_itsDB": 7856,
@@ -524,6 +526,9 @@ export const Softdatatype = {
   "S7COMMP_SOFTDATATYPE_LABEL": 254,
   "S7COMMP_SOFTDATATYPE_UDEFINED": 255,
   "S7COMMP_SOFTDATATYPE_NOTCHOSEN": 256,
+  hasAlignedArrayRows(softdatatype: number): boolean {
+    return softdatatype === this.S7COMMP_SOFTDATATYPE_BOOL || softdatatype === this.S7COMMP_SOFTDATATYPE_BBOOL;
+  },
   types: new Map<number, string>([
   [
     0,

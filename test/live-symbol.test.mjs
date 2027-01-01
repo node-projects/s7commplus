@@ -36,8 +36,10 @@ test('native session owns symbol caches and reacquires metadata after every clea
   const browser = session.browser; assert.equal(session.browser, browser);
   let blocks = 0, types = 0, reads = 0;
   session.readValues = async () => { reads++; return { result: 0, values: [new d.ValueRID(1)], errors: [0n] }; };
-  browser.requests.sendExplore = async () => {
+  browser.requests.sendExplore = async request => {
     blocks++;
+    if (request.filterData.getStructElement(d.Ids.FilterValue).getValue() === d.Ids.TechnologyObjectDB_Class_Rid)
+      return { result: 0, response: { returnValue: 0n, objects: [] } };
     const block = new d.PObject(0x8a0e0001, d.Ids.DB_Class_Rid);
     block.addAttribute(d.Ids.ObjectVariableTypeName, new d.ValueWString('DB.Dot'));
     return { result: 0, response: { objects: [block] } };
@@ -47,7 +49,7 @@ test('native session owns symbol caches and reacquires metadata after every clea
   for (let run = 0; run < cleanup.length; run++) {
     for (let lookup = 0; lookup < 2; lookup++)
       assert.equal((await session.getPlcTagBySymbol('"DB.Dot".Nested.Value')).address.getAccessString(), '8A0E0001.4.7');
-    assert.deepEqual([blocks, reads, types], [run + 1, run + 1, (run + 1) * 2]);
+    assert.deepEqual([blocks, reads, types], [(run + 1) * 2, run + 1, (run + 1) * 2]);
     await cleanup[run]();
     assert.equal(session.browser, browser); assert.equal(browser.dbInfoList, null); assert.deepEqual(browser.typeInfoList, []);
   }
@@ -77,7 +79,8 @@ test('symbol lookup acquires filtered blocks and type metadata once and invalida
   browser.requests.sendExplore = async request => {
     blocks++; assert.deepEqual(request.addressList, [d.Ids.ObjectVariableTypeName]);
     assert.equal(request.filterData.getStructElement(d.Ids.FilterOperation).getValue(), 8);
-    assert.equal(request.filterData.getStructElement(d.Ids.FilterValue).getValue(), d.Ids.DB_Class_Rid);
+    assert.equal(request.filterData.getStructElement(d.Ids.FilterValue).getValue(),
+      blocks % 2 ? d.Ids.DB_Class_Rid : d.Ids.TechnologyObjectDB_Class_Rid);
     assert.deepEqual(request.filterData.getStructElement(d.Ids.Address).getValue(), Array(32).fill(0));
     const block = new d.PObject(0x8a0e0001, d.Ids.DB_Class_Rid);
     block.addAttribute(d.Ids.ObjectVariableTypeName, new d.ValueWString('DB.Dot'));
@@ -87,7 +90,7 @@ test('symbol lookup acquires filtered blocks and type metadata once and invalida
   for (let run = 0; run < 2; run++) {
     assert.equal((await browser.getPlcTagBySymbol('"DB.Dot".Nested.Value')).address.getAccessString(), '8A0E0001.4.7');
     await browser.getPlcTagBySymbol('"DB.Dot".Nested.Value');
-    assert.deepEqual([blocks, reads, types], [run + 1, run + 1, (run + 1) * 2]);
+    assert.deepEqual([blocks, reads, types], [(run + 1) * 2, run + 1, (run + 1) * 2]);
     browser.reset();
   }
 });

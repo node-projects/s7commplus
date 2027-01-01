@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { S7CommPlusProtocolRequests } from '../dist/internal/protocol-requests.js';
 import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
 import { S7CommPlusAlarmBrowseService } from '../dist/services/alarm-browse-service.js';
-import { ValueInt, Writer, Reader, CreateObjectRequest } from '../dist/index.js';
+import { ValueInt, Writer, Reader, CreateObjectRequest, S7Consts } from '../dist/index.js';
 const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url)));
 
 test('native attribute/explore methods preserve C# request bytes and response policies', async () => {
@@ -21,10 +21,12 @@ test('native attribute/explore methods preserve C# request bytes and response po
   for (const vector of vectors.filter(v => v.kind === 'getVariableResponse' && v.input !== 'set')) {
     const session = new NativeProtocolSession({ sessionId: 1, readTimeout: 100, disconnect() {} });
     session.sendFunctionAndWait = async () => { session.receivedPdu = new Reader(Buffer.from(vector.hex, 'hex')); return 0; };
-    session.checkResponse = () => { assert.fail('C# does not check variable response integrity'); };
+    let checks = 0;
+    session.checkResponse = () => { checks++; return 0; };
     const output = await (vector.input === 'streamed' ? session.getVarSubstreamed(1, 2) : session.getVariable(1, 2));
-    const invalid = vector.input !== 'streamed' && (BigInt(vector.code) !== 0n || vector.expected === null);
-    assert.equal(output.result, invalid ? 0x30008 : 0);
+    const invalid = BigInt(vector.code) !== 0n || vector.expected === null;
+    assert.equal(checks, vector.input === 'streamed' ? 1 : 0);
+    assert.equal(output.result, invalid ? vector.input === 'streamed' ? S7Consts.errCliFunctionRefused : 0x30008 : 0);
     assert.equal(output.value?.getValue() ?? null, invalid ? null : vector.expected);
   }
   for (const vector of vectors.filter(v => v.kind === 'exploreResponse' && v.integrity)) {
@@ -34,7 +36,7 @@ test('native attribute/explore methods preserve C# request bytes and response po
       request.sequenceNumber = session.receivedPdu.buffer.readUInt16BE(8); return 0;
     };
     const output = await session.explore(123, null);
-    assert.equal(output.result, 0); assert.equal(output.response.returnValue, 128n);
+    assert.equal(output.result, S7Consts.errCliFunctionRefused); assert.equal(output.response.returnValue, 128n);
     assert.equal(output.response.objects.length, vector.count);
   }
 });
@@ -71,9 +73,10 @@ test('request service consumes C# variable replies and preserves per-operation r
   const cases = vectors.filter(v => v.kind === 'getVariableResponse' && v.input !== 'set'); assert.ok(cases.length > 10);
   for (const v of cases) {
     const requests = new S7CommPlusProtocolRequests({ sessionId: 1, sendFunctionAndWait: async () => 0,
-      get receivedPdu() { return new Reader(Buffer.from(v.hex, 'hex')); }, checkResponse() { assert.fail('C# does not check these replies'); } });
+      get receivedPdu() { return new Reader(Buffer.from(v.hex, 'hex')); }, checkResponse() { assert.equal(v.input, 'streamed'); return 19; } });
     const result = await (v.input === 'streamed' ? requests.getVarSubstreamed(1, 2) : requests.getVariable(1, 2));
-    const invalid = v.input !== 'streamed' && (BigInt(v.code) !== 0n || v.expected === null);
+    if (v.input === 'streamed') { assert.deepEqual(result, { result: 19, value: null }); continue; }
+    const invalid = BigInt(v.code) !== 0n || v.expected === null;
     assert.equal(result.result, invalid ? 0x30008 : 0); assert.equal(result.value?.getValue() ?? null, invalid ? null : v.expected);
   }
 });
@@ -112,9 +115,9 @@ test('request service routes successful explore/create/batch replies through the
   }
 });
 
-test('active-alarm browse returns an empty list on an empty PLC response', async () => {
+test('active-alarm browse reports function refusal on an empty PLC error response', async () => {
   const v = vectors.find(v => v.kind === 'exploreResponse' && v.integrity && v.count === 0); assert.ok(v);
   const service = new S7CommPlusAlarmBrowseService({ async sendFunctionAndWait() { return 0; },
     get receivedPdu() { return new Reader(Buffer.from(v.hex, 'hex')); }, checkResponse() { return 0; } });
-  assert.deepEqual(await service.getActiveAlarms(1031), { result: 0, alarmList: [] });
+  assert.deepEqual(await service.getActiveAlarms(1031), { result: S7Consts.errCliFunctionRefused, alarmList: [] });
 });

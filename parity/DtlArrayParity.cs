@@ -13,7 +13,7 @@ internal static class DtlArrayParity
             tag.Value = Enumerable.Range(0, count).Select(i => new DateTime(2024, 2, 29, 12, 34, i)).ToArray();
             if (companion) {
                 tag.ValueNanosecond = Enumerable.Range(0, count).Select(i => (uint)(123 + i)).ToArray();
-                tag.DTLInterfaceTimestamps = Enumerable.Range(0, count).Select(i => (ulong)(42 + i)).ToArray();
+                tag.DTLInterfaceTimestamps = Enumerable.Repeat(42UL, count).ToArray();
             }
             var wire = tag.GetWriteValue();
             using var stream = new MemoryStream(); wire.Serialize(stream);

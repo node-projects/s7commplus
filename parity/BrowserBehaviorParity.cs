@@ -31,7 +31,7 @@ internal static class BrowserBehaviorParity
     internal static object Tree(Browser browser) => Roots(browser).Cast<object>().Select(Node).ToArray();
     internal static object Info(VarInfo value) => new {
         value.Name, value.AccessSequence, value.SymbolCrc, value.Softdatatype, value.OptAddress, value.OptBitoffset,
-        value.NonOptAddress, value.NonOptBitoffset, value.HmiVisible, value.HmiAccessible, value.ArrayElementCount,
+        value.NonOptAddress, value.NonOptBitoffset, value.HmiVisible, value.HmiAccessible, value.ArrayElementCount, value.MaxStringLength,
         ArrayDimensions = value.ArrayDimensions?.Select(d => new { d.LowerBound, d.ElementCount, d.UpperBound }).ToArray(),
         SymbolCrcPath = value.SymbolCrcPath?.Select(p => new { p.MemberName, p.Softdatatype, p.IsArray, p.ElementSoftdatatype, p.LowerBound }).ToArray(),
         value.ContainsIndexedArray
@@ -118,7 +118,7 @@ internal static class BrowserBehaviorParity
         var path = CrcPath(shape);
         var input = new { mode = "directFlat", node = Node(node), path = Path(path), initialized };
         var error = Error(() => typeof(Browser).GetMethod("AddFlatSubnodes", Instance).Invoke(browser,
-            new object[] { node, null, null, uint.MaxValue, uint.MaxValue, path, false, false, true }));
+            new object[] { node, null, null, uint.MaxValue, uint.MaxValue, path, false, false, true, 0u, 0u }));
         return new { kind = "browserBehavior", input = $"direct-flat-{type}-{shape}-{initialized}", recipe = input,
             expected = new { error, flat = browser.GetVarInfoList()?.Select(Info).ToArray(), originalPath = Path(path) } };
     }

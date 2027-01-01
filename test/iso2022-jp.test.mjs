@@ -53,7 +53,7 @@ test('Japanese STRING scalar/array storage includes escape bytes and converted k
     const array = new PlcTagStringArray('Test', new ItemAddress(), 123, 64); array.setStringEncoding(table.aliases[0]); array.value = [input, input];
     const arrayWire = array.getWriteValue(); assert.equal(arrayWire.getValue().length, 132);
     array.processReadResult(arrayWire, 0n); assert.deepEqual(array.value.map(units), [vector.decodedUnits, vector.decodedUnits]);
-    const short = new PlcTagString('Short', new ItemAddress(), 123, 6); short.setStringEncoding(table.aliases[0]); short.value = 'ｶ';
-    assert.throws(() => short.getWriteValue(), RangeError);
+    const short = new PlcTagString('Short', new ItemAddress(), 123, 6); short.setStringEncoding(table.aliases[0]);
+    assert.throws(() => { short.value = 'ｶ'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
   }
 });

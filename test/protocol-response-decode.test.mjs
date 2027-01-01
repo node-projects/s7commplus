@@ -11,7 +11,9 @@ test('six response classes match C# complete and short body/PDU parsing, return 
     const description = `${vector.name}/${vector.integrity}/${vector.fromPdu}/${vector.hex}`;
     const decode = () => {
       let response;
-      if (vector.fromPdu) response = driver[vector.name].deserializeFromPdu(reader, vector.integrity);
+      if (vector.fromPdu) response = vector.name === 'ExploreResponse'
+        ? driver.ExploreResponse.deserializeFromPdu(reader, vector.integrity)
+        : driver[vector.name].deserializeFromPdu(reader);
       else {
         response = new driver[vector.name](2); response.withIntegrityId = vector.integrity;
         assert.equal(response.deserialize(reader), vector.reportedLength, description);

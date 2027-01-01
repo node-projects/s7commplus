@@ -4,7 +4,7 @@ import { ProtocolError } from '../binary.js';
 import { PObject } from '../core/p-object.js';
 import { PVartypeListElement } from '../core/p-vartype-list.js';
 import { POffsetInfoType, type IOffsetInfoType1Dim, type IOffsetInfoTypeMDim, type IOffsetInfoTypeRelation,
-  POffsetInfoTypeArray1Dim, POffsetInfoTypeArrayMDim } from '../core/p-offset-info-type.js';
+  POffsetInfoTypeFbSfb } from '../core/p-offset-info-type.js';
 import { offsetInfoTypeRelationInterface, offsetInfoType1DimInterface, offsetInfoTypeMDimInterface } from '../core/p-offset-info-type.js';
 import { requireClrArgument, requireClrReference } from '../internal/clr-reference.js';
 import { readClrArrayElement, readClrListElement } from '../internal/clr-array.js';
@@ -17,6 +17,12 @@ import { iterateClrList } from '../internal/clr-list.js';
 
 export enum NodeType { Undefined, Root, Var, PrimitiveArray, Array, StructArray }
 const emptyArrayDimensions = Object.freeze([]) as unknown as S7CommPlusArrayDimension[];
+
+function checkedOffset(base: number, addition: number): number {
+  const result = base + addition;
+  if (result > 0xffffffff) throw Object.assign(new RangeError('Arithmetic operation resulted in an overflow.'), { name: 'OverflowException' });
+  return result;
+}
 
 function castFailure(value: object, target: string): never {
   const name = value.constructor.name.replace(/^POffsetInfoType/, 'POffsetInfoType_');
@@ -53,10 +59,12 @@ export class VarInfo {
   hmiVisible = true;
   hmiAccessible = true;
   arrayElementCount = 0;
+  maxStringLength = 0;
   arrayDimensions: readonly S7CommPlusArrayDimension[] = emptyArrayDimensions;
   /** Retained for tag creation and indexed-symbol resolution. */
   symbolCrcPath: SymbolCrcPathSegment[] | null = null;
   containsIndexedArray = false;
+  toString(): string | null { return this.name; }
 }
 
 export class Browser {
@@ -78,12 +86,17 @@ export class Browser {
   }
   private addFlatSubnodes(node: Node, names: string, accessIds: string, optOffset: number,
     nonOptOffset: number, crcPath: SymbolCrcPathSegment[], containsIndexedArray: boolean,
-    parentHmiVisible: boolean, parentHmiAccessible: boolean): void {
+    parentHmiVisible: boolean, parentHmiAccessible: boolean, fbRetainOffset = 0, fbVolatileOffset = 0): void {
     node = requireClrReference(node);
     const hmiVisible = parentHmiVisible && (node.vte == null || PVartypeListElement.prototype.getAttributeFlagHmiVisible.call(node.vte));
     const hmiAccessible = parentHmiAccessible && (node.vte == null || PVartypeListElement.prototype.getAttributeFlagHmiAccessible.call(node.vte));
     containsIndexedArray ||= node.nodeType === NodeType.Array || node.nodeType === NodeType.StructArray;
     let nextCrcPath = crcPath;
+    const fb = node.vte?.offsetInfoType;
+    if (fb instanceof POffsetInfoTypeFbSfb) {
+      fbRetainOffset = checkedOffset(fbRetainOffset, fb.retainSectionOffset);
+      fbVolatileOffset = checkedOffset(fbVolatileOffset, fb.volatileSectionOffset);
+    }
     const id = node.accessId.toString(16).toUpperCase();
     switch (node.nodeType) {
       case NodeType.Root:
@@ -112,9 +125,13 @@ export class Browser {
         symbolCrcPath: nextCrcPath, hmiVisible, hmiAccessible,
         arrayElementCount: Browser.getArrayElementCount(node), arrayDimensions: Browser.getArrayDimensions(node),
         containsIndexedArray,
+        maxStringLength: vte?.softdatatype === S.S7COMMP_SOFTDATATYPE_STRING || vte?.softdatatype === S.S7COMMP_SOFTDATATYPE_WSTRING
+          ? vte.offsetInfoType?.maxStringLength() ?? 0 : 0,
         optAddress: (optOffset + (node.nodeType === NodeType.Array ? 0 : requireClrReference(requireClrReference(vte).offsetInfoType).optimizedAddress)) >>> 0,
         nonOptAddress: (nonOptOffset + (node.nodeType === NodeType.Array ? 0 : requireClrReference(requireClrReference(vte).offsetInfoType).nonoptimizedAddress)) >>> 0,
       });
+      info.optAddress = checkedOffset(info.optAddress, PVartypeListElement.prototype.getBitoffsetinfoFlagRetain.call(requireClrReference(vte))
+        ? fbRetainOffset : fbVolatileOffset);
       if (node.softdatatype === S.S7COMMP_SOFTDATATYPE_BOOL) {
         info.optBitoffset = PVartypeListElement.prototype.getAttributeBitoffset.call(requireClrReference(vte));
         info.nonOptBitoffset = PVartypeListElement.prototype.getBitoffsetinfoFlagClassic.call(vte)
@@ -142,7 +159,7 @@ export class Browser {
         this.addFlatSubnodes(sub, names, accessIds,
           (optOffset + (sub.nodeType === NodeType.Array ? sub.arrayAdrOffsetOpt : 0)) >>> 0,
           (nonOptOffset + (sub.nodeType === NodeType.Array ? sub.arrayAdrOffsetNonOpt : 0)) >>> 0,
-          nextCrcPath, containsIndexedArray, hmiVisible, hmiAccessible);
+          nextCrcPath, containsIndexedArray, hmiVisible, hmiAccessible, fbRetainOffset, fbVolatileOffset);
       }
     }
   }
@@ -234,8 +251,8 @@ export class Browser {
               for (let j = actualDimensions - 1; j >= 0; j--) parts.push(indices[j] + readClrArrayElement(bounds, j));
               this.addArrayNode(subnode, vte, '[' + parts.join(',') + ']', id, n - 1, nextAncestors);
               indices[0] = (indices[0] + 1) >>> 0;
-              // Siemens pads the innermost BBOOL dimension's access IDs to eight.
-              if (vte.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL && indices[0] >= counts[0] && counts[0] % 8 !== 0)
+              // Boolean array rows begin at access IDs divisible by eight.
+              if (S.hasAlignedArrayRows(vte.softdatatype) && indices[0] >= counts[0] && counts[0] % 8 !== 0)
                 id = (id + 8 - indices[0] % 8) >>> 0;
               for (let dim = 0; dim < 5; dim++) {
                 if (indices[dim] >= counts[dim]) { indices[dim] = 0; indices[dim + 1] = (indices[dim + 1] + 1) >>> 0; }
@@ -283,9 +300,7 @@ export class Browser {
     vte = requireClrReference(vte);
     if (vte.softdatatype === S.S7COMMP_SOFTDATATYPE_STRING || vte.softdatatype === S.S7COMMP_SOFTDATATYPE_WSTRING) {
       const offset = requireClrReference(vte.offsetInfoType);
-      const expected = offset.is1Dim() ? POffsetInfoTypeArray1Dim : POffsetInfoTypeArrayMDim;
-      if (!(offset instanceof expected)) castFailure(offset, expected.name.replace(/^POffsetInfoType/, 'POffsetInfoType_'));
-      return ((offset as POffsetInfoTypeArray1Dim | POffsetInfoTypeArrayMDim).unspecifiedOffsetinfo1 + 2) >>> 0;
+      return (offset.maxStringLength() + 2) >>> 0;
     }
     return browserDatatypeSizes.get(vte.softdatatype) ?? 0;
   }

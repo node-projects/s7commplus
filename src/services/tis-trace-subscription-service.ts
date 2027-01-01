@@ -63,10 +63,13 @@ export class S7CommPlusTisTraceSubscriptionService {
     request.lastLifecycleStage = 'add TIS trace notification credit';
     result = await this.requests.setVariableAcknowledged(state.subscriptionRefObjectId, Ids.TisSubscriptionRef_IncrementNotificationCredit, new ValueUSInt(1));
     if (result !== 0) return failed(await this.failCreation(request, state, result));
-    request.lastLifecycleStage = 'activate TIS trace job';
-    result = await this.requests.setVariableAcknowledged(state.jobObjectId, Ids.AbstractTisJob_TisJobEnabledConf, new ValueBool(true));
-    if (result !== 0) return failed(await this.failCreation(request, state, result));
-    request.lastLifecycleStage = 'started'; this.subscriptions.set(state.subscriptionObjectId, state);
+    if (request.activateOnCreate) {
+      request.lastLifecycleStage = 'activate TIS trace job';
+      result = await this.requests.setVariableAcknowledged(state.jobObjectId, Ids.AbstractTisJob_TisJobEnabledConf, new ValueBool(true));
+      if (result !== 0) return failed(await this.failCreation(request, state, result));
+    }
+    request.lastLifecycleStage = request.activateOnCreate ? 'started' : 'installed inactive';
+    this.subscriptions.set(state.subscriptionObjectId, state);
     return { result: 0, jobObjectId: state.jobObjectId, subscriptionObjectId: state.subscriptionObjectId };
   }
   private async failCreation(request: S7CommPlusTisTraceRequest, state: TraceState, failure: number): Promise<number> {

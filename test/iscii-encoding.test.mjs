@@ -51,7 +51,7 @@ test('ISCII STRING scalar/array storage counts script selection and combination 
     const array = new PlcTagStringArray('Test', new ItemAddress(), 123, 254); array.setStringEncoding(alias); array.value = [input, input];
     const arrayWire = array.getWriteValue(); assert.equal(arrayWire.getValue().length, 512);
     array.processReadResult(arrayWire, 0n); assert.deepEqual(array.value.map(units), [vector.decodedUnits, vector.decodedUnits]);
-    const short = new PlcTagString('Short', new ItemAddress(), 123, 2); short.setStringEncoding(alias); short.value = 'अত';
-    assert.throws(() => short.getWriteValue(), RangeError);
+    const short = new PlcTagString('Short', new ItemAddress(), 123, 2); short.setStringEncoding(alias);
+    assert.throws(() => { short.value = 'अত'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
   }
 });

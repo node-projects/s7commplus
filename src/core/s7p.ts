@@ -5,6 +5,7 @@ import { PObject } from './p-object.js';
 import { PValue } from './p-value.js';
 import { PVartypeList } from './p-vartype-list.js';
 import { PVarnameList } from './p-varname-list.js';
+import { PTagDescription } from './p-tag-description.js';
 import { ValueRID, ValueAID, ValueUDInt } from './primitive-values.js';
 
 /** C# out parameters become named fields; reported byte counts retain C# semantics. */
@@ -64,7 +65,19 @@ export class S7p {
           object!.setDecodedAttribute(id.value, PValue.deserialize(buffer));
           break;
         }
-        case ElementID.StartOfTagDescription: break;
+        case ElementID.Relation: {
+          const id = this.decodeUInt32Vlq(buffer), relation = this.decodeUInt32(buffer);
+          length += id.length + relation.length;
+          object!.addRelation(id.value, relation.value);
+          break;
+        }
+        case ElementID.StartOfTagDescription: {
+          const tag = PTagDescription.deserialize(buffer);
+          length += tag.length;
+          object!.addTagDescription(tag.name, tag.element);
+          break;
+        }
+        case ElementID.TerminatingTagDescription: break;
         case ElementID.VartypeList: {
           const types = new PVartypeList(); length += types.deserialize(buffer); object!.setVartypeList(types); break;
         }
@@ -85,13 +98,18 @@ export class S7p {
     length += this.encodeUInt32Vlq(buffer, Ids.KeyQualifier); length += keyQualifier.serialize(buffer);
     return length + this.encodeByte(buffer, 0);
   }
+  static getUInt32VlqLength(value: number): number {
+    value >>>= 0;
+    return value < 0x80 ? 1 : value < 0x4000 ? 2 : value < 0x200000 ? 3 : value < 0x10000000 ? 4 : 5;
+  }
   static encodeUInt32Vlq(buffer: Writer, value: number): number {
-    const bytes = Buffer.alloc(5);
-    let i = 4;
-    for (; i > 0; i--) if (((value & (0x7f << (i * 7))) >>> 0) > 0) break;
-    for (let j = 0; j <= i; j++) bytes[j] = ((value >>> ((i - j) * 7)) & 0x7f) | 0x80;
-    bytes[i] ^= 0x80;
-    buffer.bytes(bytes.subarray(0, i + 1)); return i + 1;
+    value >>>= 0;
+    if (value < 0x80) { buffer.u8(value); return 1; }
+    const length = S7p.getUInt32VlqLength(value);
+    const bytes = Buffer.allocUnsafe(length);
+    bytes[length - 1] = value & 0x7f;
+    for (let i = length - 2; i >= 0; i--) bytes[i] = ((value >>>= 7) & 0x7f) | 0x80;
+    buffer.bytes(bytes); return length;
   }
   static encodeInt32Vlq(buffer: Writer, value: number): number {
     const bytes = Buffer.alloc(5);
@@ -237,14 +255,9 @@ export class S7p {
   static encodeDouble(buffer: Writer, value: number): number {
     const bytes = Buffer.alloc(8); bytes.writeDoubleBE(value); buffer.bytes(bytes); return 8;
   }
-  private static readFloatingBytes(buffer: Reader, length: number): Buffer {
-    const bytes = Buffer.alloc(length);
-    // Stream.ReadByte returns -1 at EOF, cast to byte in the C# float/double codec.
-    for (let index = 0; index < length; index++) bytes[index] = buffer.remaining > 0 ? buffer.u8() : 255;
-    return bytes;
-  }
   static decodeFloat(buffer: Reader): S7pDecoded<number> {
-    const bytes = this.readFloatingBytes(buffer, 4), bits = bytes.readUInt32BE();
+    if (buffer.remaining < 4) return { length: 0, value: 0 };
+    const bytes = buffer.bytes(4), bits = bytes.readUInt32BE();
     if ((bits & 0x7f800000) === 0x7f800000 && (bits & 0x7fffff) !== 0) {
       const double = Buffer.alloc(8);
       double.writeBigUInt64BE((BigInt(bits >>> 31) << 63n) | 0x7ff0000000000000n | (BigInt(bits & 0x7fffff) << 29n));
@@ -253,7 +266,7 @@ export class S7p {
     return { length: 4, value: bytes.readFloatBE() };
   }
   static decodeDouble(buffer: Reader): S7pDecoded<number> {
-    return { length: 8, value: this.readFloatingBytes(buffer, 8).readDoubleBE() };
+    return buffer.remaining < 8 ? { length: 0, value: 0 } : { length: 8, value: buffer.bytes(8).readDoubleBE() };
   }
   static encodeWString(buffer: Writer, value: string): number {
     const bytes = Buffer.from(value, 'utf8'); buffer.bytes(bytes); return bytes.length;

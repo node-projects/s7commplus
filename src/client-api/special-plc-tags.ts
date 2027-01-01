@@ -6,6 +6,22 @@ import { decodeText } from '../internal/text-encoding.js';
 import { PlcTag } from './plc-tag.js';
 import { ValueUSIntArray, ValueUInt, ValueUIntArray } from '../core/primitive-values.js';
 import { ItemAddress } from '../address.js';
+import { ValueStruct } from '../core/struct-values.js';
+
+export class PlcTagStruct extends PlcTag {
+  protected override valueType = 'uint';
+  private storedValue = 0;
+  get value(): number { return this.storedValue; }
+  set value(value: number) { this.storedValue = value; }
+  processReadResult(valueObj: unknown, error: bigint): void {
+    this.lastReadError = error;
+    if (PlcTag.checkErrorAndType(error, valueObj, ValueStruct) === 0) {
+      this.value = (valueObj as ValueStruct).getValue(); this.quality = 0xc0;
+    } else this.quality = 0;
+  }
+  getWriteValue(): ValueStruct { return new ValueStruct(this.value); }
+  toString(): string { return PlcTag.resultString(this, String(this.value)); }
+}
 
 export class PlcTagPointer extends PlcTag {
   protected override valueType = 'byte';
@@ -73,6 +89,7 @@ export class PlcTagWChar extends PlcTag {
 }
 
 export class PlcTagWString extends PlcTag {
+  override getMaxStringLength(): number { return this.maxLength; }
   protected override valueType = 'string';
   private storedValue: string | null = null;
   constructor(name: string, address: ItemAddress, softdatatype: number, private maxLength = 254) {
@@ -100,7 +117,7 @@ export class PlcTagWString extends PlcTag {
   }
   getWriteValue(): ValueUIntArray {
     const text = requireClrReference(this.value);
-    const words = new Array<number>(text.length + 2).fill(0);
+    const words = new Array<number>(this.maxLength + 2).fill(0);
     words[0] = this.maxLength; words[1] = text.length & 65535;
     for (let i = 0; i < text.length; i++) words[i + 2] = text.charCodeAt(i);
     return new ValueUIntArray(words);

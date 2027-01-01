@@ -108,8 +108,8 @@ function execute(v) {
 }
 
 test('all concrete tag classes match actual C# aggregate reflection, declared array types, binder conversions and failure state', () => {
-  assert.equal(vectors.length, 4845);
-  assert.equal(new Set(vectors.filter(v => v.operation === 'read').map(v => v.parentType)).size, 44);
+  assert.equal(vectors.length, 5042);
+  assert.equal(new Set(vectors.filter(v => v.operation === 'read').map(v => v.parentType)).size, 45);
   for (const v of vectors) assert.deepEqual(execute(v),
     { error: v.error, parent: v.parent, children: v.children, sharesElements: v.sharesElements },
     `${v.operation}/${v.parentType}/${v.childTypes}/${v.scenario}/${v.code}`);
@@ -132,7 +132,7 @@ function floatingBits(type, value) {
   return writer.build().toString('hex');
 }
 test('aggregate numeric binding and floating arrays retain actual C# signed limits, widening, zeros, infinities and NaN payload bits', () => {
-  const cases = allVectors.filter(v => v.kind === 'aggregateNumericBoundary'); assert.equal(cases.length, 1436);
+  const cases = allVectors.filter(v => v.kind === 'aggregateNumericBoundary'); assert.equal(cases.length, 1468);
   for (const v of cases) {
     const parent = create(v.parentType, 'Parent'), children = [create(v.childType, 'Child0'), create(v.childType, 'Child1', 1)];
     const input = v.parentType === 'RealArray' ? driver.S7p.decodeFloat(new driver.Reader(Buffer.from(v.input, 'hex'))).value : Number(v.input);

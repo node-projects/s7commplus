@@ -20,7 +20,7 @@ export class S7CommPlusTagSubscriptionService {
   private subscriptionRelationId = 0x7fffc001;
   constructor(private readonly session: IS7CommPlusProtocolSession) { this.requests = new S7CommPlusProtocolRequests(session); }
   reset(): void { this.subscriptions.clear(); this.subscriptionChangeCounter = 1; this.subscriptionRelationId = 0x7fffc001; }
-  async create(plcTags: PlcTag[], cycleTime: number, initialCreditLimit = 10): Promise<{ result: number; subscriptionObjectId: number }> {
+  async create(plcTags: PlcTag[], cycleTime: number, initialCreditLimit = 10): Promise<{ result: number; subscriptionObjectId: number; diagnostic?: string }> {
     const state = new TagSubscriptionState(), relationId = this.subscriptionRelationId;
     this.subscriptionRelationId = (relationId + 1) >>> 0;
     const subsobj = new PObject(); subsobj.classId = Ids.ClassSubscription; subsobj.relationId = relationId;
@@ -43,7 +43,11 @@ export class S7CommPlusTagSubscriptionService {
     request.setRequestObject(subsobj);
     const { result, response } = await this.requests.createObject(request);
     if (result !== 0) { await this.session.disconnectTransport(); return { result, subscriptionObjectId: 0 }; }
-    if (response!.returnValue !== 0n) return { result: S7Consts.errCliInvalidParams, subscriptionObjectId: 0 };
+    if (response!.returnValue !== 0n) {
+      const code = response!.returnValue.toString(16).toUpperCase().padStart(16, '0');
+      return { result: S7Consts.errCliInvalidParams, subscriptionObjectId: 0,
+        diagnostic: `PLC rejected a subscription with ${plcTags.length} native items. CreateObject return value 0x${code}.` };
+    }
     if (response!.objectIds!.length === 0) throw new RangeError('Missing subscription object ID');
     const subscriptionObjectId = response!.objectIds![0]; this.subscriptions.set(subscriptionObjectId, state);
     return { result, subscriptionObjectId };

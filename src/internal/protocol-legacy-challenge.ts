@@ -4,7 +4,8 @@ import { randomFillSync } from 'node:crypto';
 import { isNullOrWhiteSpace } from './string-compatibility.js';
 import { S7CommPlusClientOptions } from '../client-options.js';
 import { Ids } from '../constants.js';
-import { GetVarSubstreamedRequest } from '../core/basic-requests.js';
+import type { Reader } from '../binary.js';
+import { GetVarSubstreamedRequest, type SetVariableRequest } from '../core/basic-requests.js';
 import { GetVarSubstreamedResponse } from '../core/get-var-substreamed-response.js';
 import { SetVariableResponse } from '../core/set-variable-response.js';
 import { ValueUSIntArray } from '../core/primitive-values.js';
@@ -19,7 +20,24 @@ export interface LegacyAuthenticationData {
   keyBlob: Buffer; sessionKey: Buffer; keyFamily: EPublicKeyFamily; publicKey: Buffer;
 }
 
+class PendingLegacySessionKeyRenewal {
+  constructor(readonly request: SetVariableRequest, readonly newSessionKey: Buffer) {}
+}
+
 export class S7CommPlusProtocolLegacyChallenge {
+  private pendingRenewal?: PendingLegacySessionKeyRenewal;
+  get hasPendingRenewal(): boolean { return this.pendingRenewal !== undefined; }
+  clearPendingRenewal(): void {
+    this.pendingRenewal?.newSessionKey.fill(0);
+    this.pendingRenewal = undefined;
+  }
+  applyLegacySessionKeyRenewal(pdu: Reader, functionCode: number, sequenceNumber: number): void {
+    const pending = this.pendingRenewal;
+    if (!pending || pending.request.functionCode !== functionCode || pending.request.sequenceNumber !== sequenceNumber) return;
+    if (SetVariableResponse.deserializeFromPdu(pdu)?.returnValue !== 0n) return;
+    this.pendingRenewal = undefined;
+    this.setSessionKey(pending.newSessionKey);
+  }
   legacyPublicKeyFallbackFingerprints: readonly string[] | null = null;
   legacyAttemptedPublicKeyFingerprint: string | null = null;
   constructor(private readonly session: IS7CommPlusProtocolSession,
@@ -81,13 +99,16 @@ export class S7CommPlusProtocolLegacyChallenge {
       KeyExtensions.deriveKeyId(publicKey, publicKeyId); KeyExtensions.deriveKeyId(newSessionKey, sessionKeyId);
       const request = LegacyChallengeHandshake.createSessionKeyRenewalRequest(keyFamily, this.session.sessionId, publicKeyId, sessionKeyId, blob);
       if (!request) return S7Consts.errS7CommPlusLegacyAuthentication;
-      result = await this.session.sendFunctionAndWait(request);
-      if (result !== 0) return result;
-      const renewal = SetVariableResponse.deserializeFromPdu(this.session.receivedPdu);
-      if (!renewal || renewal.returnValue !== 0n) return S7Consts.errS7CommPlusLegacyAuthentication;
-      // The response is signed with the old key. Install a copy only after it is verified.
-      this.setSessionKey(newSessionKey);
-      return 0;
+      this.pendingRenewal = new PendingLegacySessionKeyRenewal(request, newSessionKey);
+      try {
+        result = await this.session.sendFunctionAndWait(request);
+        if (result !== 0) return result;
+        const renewal = SetVariableResponse.deserializeFromPdu(this.session.receivedPdu);
+        if (!renewal || renewal.returnValue !== 0n) return S7Consts.errS7CommPlusLegacyAuthentication;
+        return 0;
+      } finally {
+        if (this.pendingRenewal?.request === request) this.pendingRenewal = undefined;
+      }
     } finally { newSessionKey.fill(0); }
   }
 }

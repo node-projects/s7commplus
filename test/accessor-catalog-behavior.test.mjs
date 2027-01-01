@@ -46,7 +46,7 @@ test('accessor catalog queries preserve complete C# named errors and early retur
   }
 });
 
-test('catalog missing-symbol arrays retain C# ownership and influence result removal without mutating stored descriptors', () => {
+test('catalog missing-symbol arrays retain C# ownership without changing resolved tag dictionaries', () => {
   const cases = vectors('accessorCatalogMissingOwnership'); assert.equal(cases.length, 5);
   for (const v of cases) {
     const catalog = new Catalog('hash', ['Missing', 'Scalar', 'Other'], resolved('scalar')), missing = catalog.missingSymbols;

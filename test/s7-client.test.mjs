@@ -30,12 +30,14 @@ test('S7Client packet reception and retry follow actual C# oracle', async () => 
   for (const v of cases) {
     const transport = new MemoryTransport(), client = new S7Client(() => transport);
     transport.reset(v.hex ?? v.prefixHex);
-    let length = await client.recvIsoPacket();
+    client.lastErrorCode = S7Consts.errTCPDataSend;
+    let { length, receiveError } = await client.recvIsoPacket();
     if (v.kind === 'isoReceiveTimeout') {
-      assert.equal(length, v.firstLength); assert.equal(client.lastErrorCode, v.firstResult);
-      transport.reset(v.nextHex); client.lastErrorCode = 0; length = await client.recvIsoPacket();
+      assert.equal(length, v.firstLength); assert.equal(receiveError, v.firstResult);
+      transport.reset(v.nextHex); ({ length, receiveError } = await client.recvIsoPacket());
     }
-    assert.equal(client.lastErrorCode, v.result);
+    assert.equal(receiveError, v.result);
+    assert.equal(client.lastErrorCode, S7Consts.errTCPDataSend);
     assert.equal(length > 0 ? client.pdu.subarray(7, length).toString('hex') : v.kind === 'isoReceiveTimeout' ? '' : null, v.payload);
     await client.dispose();
   }
@@ -85,13 +87,16 @@ test('S7Client TLS ciphertext chunking and packet-header acceptance match actual
     const bytes = Buffer.from(Array.from({ length: v.size }, (_, i) => i & 255));
     await client.writeData(bytes, bytes.length);
     assert.deepEqual({ kind: v.kind, size: v.size, result: client.lastError(), packets: transport.sent.map(packet => packet.toString('hex')) }, v);
+    transport.sent.length = 0;
+    await client.writeEncryptedData(Buffer.concat([Buffer.of(1, 2), bytes, Buffer.of(3)]), 2, bytes.length);
+    assert.deepEqual(transport.sent.map(packet => packet.toString('hex')), v.packets);
     await client.dispose();
   }
   const headers = vectors.filter(v => v.kind === 's7ClientHeaderAcceptance'); assert.equal(headers.length, 6);
   for (const v of headers) {
     const transport = new MemoryTransport(), client = new S7Client(() => transport); transport.reset(v.hex);
-    const length = await client.recvIsoPacket();
-    assert.deepEqual({ kind: v.kind, hex: v.hex, result: client.lastError(), payload: length > 0 ? client.pdu.subarray(7, length).toString('hex') : null }, v);
+    const { length, receiveError } = await client.recvIsoPacket();
+    assert.deepEqual({ kind: v.kind, hex: v.hex, result: receiveError, payload: length > 0 ? client.pdu.subarray(7, length).toString('hex') : null }, v);
     await client.dispose();
   }
 });

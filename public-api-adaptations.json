@@ -15,6 +15,22 @@
     }
   },
   "members": {
+    "S7CommPlusDriver.S7CommPlusDbMember.<Clone>$": {
+      "name": "clone",
+      "reason": "Use an ordinary TypeScript method for the compiler-generated record copy."
+    },
+    "S7CommPlusDriver.S7CommPlusDbMember.Deconstruct": {
+      "outReturn": "tuple",
+      "reason": "Return the nine fields in positional order as a tuple."
+    },
+    "S7CommPlusDriver.S7CommPlusWriteProgress.<Clone>$": {
+      "name": "clone",
+      "reason": "Use an ordinary TypeScript method for the compiler-generated record copy."
+    },
+    "S7CommPlusDriver.S7CommPlusWriteProgress.Deconstruct": {
+      "outReturn": "tuple",
+      "reason": "Return the two counters in positional order as a tuple."
+    },
     "S7CommPlusDriver.S7Client.SSL_CTX_keylog_cb": {
       "name": "sslCtxKeylogCallback",
       "droppedParameters": ["ssl"],

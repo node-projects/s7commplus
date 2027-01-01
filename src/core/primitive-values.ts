@@ -14,6 +14,8 @@ const diagnostic = (value: unknown): string => value === null ? '' : typeof valu
 
 export class ValueBool extends PValue {
   readonly type = Datatype.Bool;
+  private static readonly falseValue = Object.freeze(new ValueBool(false));
+  private static readonly trueValue = Object.freeze(new ValueBool(true));
   value: boolean;
   constructor(value: boolean, flags = 0) {
     super(flags);
@@ -31,6 +33,7 @@ export class ValueBool extends PValue {
   static deserialize(buffer: Reader, flags: number | boolean = 0, disableVlq = false): ValueBool {
     if (typeof flags === 'boolean') throw new TypeError('Concrete value decoders require flags; use PValue.deserialize for a complete header');
     const value = decodeScalar(Datatype.Bool, buffer, disableVlq, 0) as boolean;
+    if (flags === 0) return value ? ValueBool.trueValue : ValueBool.falseValue;
     return new ValueBool(value, flags);
   }
 }

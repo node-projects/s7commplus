@@ -48,7 +48,7 @@ test('session options match C# defaults, validation and millisecond truncation',
     if (key !== 'kind') assert.equal(options[key[0].toLowerCase() + key.slice(1)], value, key);
   }
   const validation = vectors.filter(v => v.kind === 'clientOptionsValidation');
-  assert.equal(validation.length, 26);
+  assert.equal(validation.length, 31);
   for (const v of validation) {
     const candidate = new S7CommPlusClientOptions(); candidate.address = 'plc'; candidate[v.property] = v.value;
     if (v.threw) assert.throws(() => candidate.validate(), `${v.property}: ${v.value}`);
@@ -62,6 +62,22 @@ test('session options match C# defaults, validation and millisecond truncation',
       if (v.threw) assert.throws(() => options[property + 'Milliseconds']);
       else assert.equal(options[property + 'Milliseconds'], v.milliseconds);
     }
+  }
+});
+
+test('certificate checks match C# validation and defensive copies across security modes and backends', () => {
+  const cases = vectors.filter(v => v.kind === 'certificateOptions');
+  assert.equal(cases.length, 64);
+  for (const v of cases) {
+    const pin = v.length === null ? null : new Uint8Array(v.length);
+    const options = Object.assign(new S7CommPlusClientOptions(), {
+      address: 'plc', securityMode: v.mode, tlsBackend: v.backend,
+      serverCertificateSha256Pin: pin, serverCertificateValidator: v.validator ? () => true : null,
+    });
+    if (pin) { pin[0] = 1; options.serverCertificateSha256Pin[1] = 2; }
+    assert.equal(options.serverCertificateSha256Pin?.every(b => b === 0) ?? null, v.cloned);
+    if (v.threw) assert.throws(() => options.validate());
+    else assert.doesNotThrow(() => options.validate());
   }
 });
 

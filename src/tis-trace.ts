@@ -10,6 +10,7 @@ export class S7CommPlusTisTraceRequest {
   interpretationBlob: Buffer | null = emptyByteArray;
   largeBufferSizeUsed = 0;
   useContinuingJob = true;
+  activateOnCreate = true;
   clientData: Buffer | null = null;
   jobName: string | null = 'S7pDriver_TisTraceJob';
   lastLifecycleStage: string | null = '';
@@ -18,6 +19,7 @@ export class S7CommPlusTisTraceRequest {
       requestBlob: Buffer.from(this.requestBlob ?? []), triggerBlob: Buffer.from(this.triggerBlob ?? []),
       interpretationBlob: Buffer.from(this.interpretationBlob ?? []), clientData: this.clientData == null ? null : Buffer.from(this.clientData),
       largeBufferSizeUsed: this.largeBufferSizeUsed, useContinuingJob: this.useContinuingJob,
+      activateOnCreate: this.activateOnCreate,
       jobName: isNullOrWhiteSpace(this.jobName) ? 'S7pDriver_TisTraceJob' : this.jobName, lastLifecycleStage: this.lastLifecycleStage ?? '' });
   }
   validate(): void {

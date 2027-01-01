@@ -10,7 +10,7 @@ internal static class TisPollParity
         foreach (var mode in new[] { "blob", "empty", "wrong", "fallback", "fallbackEmpty", "failure", "largeOnly", "both", "noJob", "noReference" })
         foreach (var initialSequence in new uint[] { 0, uint.MaxValue })
         {
-            var session = new TisTraceParity.Session { NotificationResult = 77 };
+            var session = new TisTraceParity.Session { NotificationResult = 77, CheckResult = 0 };
             var replies = new List<object>();
             session.OnRequest = request => {
                 var result = 0; MemoryStream response = null;

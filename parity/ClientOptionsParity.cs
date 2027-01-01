@@ -40,7 +40,7 @@ internal static class ClientOptionsParity
         yield return new { kind = "clientOptionsDefaults", defaults.Address, defaults.Port, defaults.LocalTsap, defaults.RemoteTsap,
             defaults.Password, defaults.Username, connectTimeout = defaults.ConnectTimeout.TotalMilliseconds,
             requestTimeout = defaults.RequestTimeout.TotalMilliseconds, disconnectTimeout = defaults.DisconnectTimeout.TotalMilliseconds,
-            browseTimeout = defaults.BrowseTimeout.TotalMilliseconds, defaults.AutoReconnect, defaults.WriteEnabled,
+            browseTimeout = defaults.BrowseTimeout.TotalMilliseconds, defaults.AutoReconnect, defaults.WriteEnabled, defaults.ReadPipelineDepth,
             defaults.LegacySessionKeyRefreshEnabled, legacySessionKeyRefreshInterval = defaults.LegacySessionKeyRefreshInterval.TotalMilliseconds,
             securityMode = (int)defaults.SecurityMode, tlsBackend = (int)defaults.TlsBackend,
             defaults.NegotiatedSecurityMode, defaults.LegacyPublicKeyId, defaults.LegacyPublicKeyFallbackEnabled };
@@ -49,6 +49,7 @@ internal static class ClientOptionsParity
             ("Port", 0), ("Port", 65535), ("Port", 65536), ("RemoteTsap", null), ("RemoteTsap", ""),
             ("RemoteTsap", "Aé"), ("RemoteTsap", new string('A', 255)), ("RemoteTsap", new string('A', 256)),
             ("SecurityMode", 0), ("SecurityMode", 1), ("SecurityMode", 2), ("SecurityMode", 3),
+            ("SecurityMode", 4), ("ReadPipelineDepth", 0), ("ReadPipelineDepth", 1), ("ReadPipelineDepth", 16), ("ReadPipelineDepth", 17),
             ("TlsBackend", 0), ("TlsBackend", 1), ("TlsBackend", 2),
             ("LegacyPublicKeyId", null), ("LegacyPublicKeyId", "  "), ("LegacyPublicKeyId", " 0123456789aBcDeF "),
             ("LegacyPublicKeyId", "\u00850123456789aBcDeF\u0085"), ("LegacyPublicKeyId", "\ufeff0123456789aBcDeF"),
@@ -61,6 +62,20 @@ internal static class ClientOptionsParity
             prop.SetValue(options, prop.PropertyType.IsEnum ? Enum.ToObject(prop.PropertyType, value) : value);
             bool threw = false; try { options.Validate(); } catch (Exception) { threw = true; }
             yield return new { kind = "clientOptionsValidation", property = char.ToLowerInvariant(property[0]) + property.Substring(1), value, threw };
+        }
+        foreach (var mode in Enum.GetValues<S7CommPlusSecurityMode>())
+        foreach (var backend in Enum.GetValues<S7CommPlusTlsBackend>())
+        foreach (var length in new int?[] { null, 31, 32, 33 })
+        foreach (var validator in new[] { false, true })
+        {
+            var pin = length.HasValue ? new byte[length.Value] : null;
+            var options = new S7CommPlusClientOptions { Address = "plc", SecurityMode = mode, TlsBackend = backend,
+                ServerCertificateSha256Pin = pin, ServerCertificateValidator = validator ? _ => true : null };
+            if (pin != null) { pin[0] = 1; options.ServerCertificateSha256Pin[1] = 2; }
+            bool threw = false;
+            try { options.Validate(); } catch (ArgumentException) { threw = true; }
+            yield return new { kind = "certificateOptions", mode, backend, length, validator, threw,
+                cloned = options.ServerCertificateSha256Pin?.All(b => b == 0) };
         }
         foreach (var duration in new[] { -1d, 0, 0.0001, 0.9999, 1, 1.9999, 2147483647, 2147483647.0001, 2147483648 })
         {

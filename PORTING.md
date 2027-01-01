@@ -4,7 +4,17 @@ The requested scope is the entire C# driver with no .NET runtime dependency.
 Keep class boundaries and algorithms similar, with PascalCase classes and
 camelCase members. This document records progress, not a reduced release scope.
 
-The native port is aligned with C# merge commit
+## 6.18.0
+
+The port targets [C# 6.18.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.18.0).
+See [UPSTREAM.md](UPSTREAM.md) for source provenance and [parity.json](parity.json)
+for the acceptance results. The C# comparison projects use the same strong-name
+key as the upstream test assembly. The published package contains no signing key
+or .NET dependency.
+
+## October 2026 review
+
+The previous native port was aligned with C# merge commit
 `e1604c5fed4120c5ea68840088886bf3d6cd63a5` (upstream master `150a13b`).
 All 783 Node tests are verified, and all 229 C# tests pass on each framework.
 The full Node run passed 781 tests; two signed-zero comparisons failed because

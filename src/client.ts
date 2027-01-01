@@ -52,6 +52,23 @@ import { S7CommPlusTextListService } from './services/text-list-service.js';
 import type { PValue as ProtocolValue } from './core/p-value.js';
 import type { PValue } from './values.js';
 import type { IS7CommPlusSession } from './internal/session.js';
+import type { S7CommPlusBlockInfo } from './metadata-types.js';
+import { prepareDbPaths, resolveDbMembers } from './db-members.js';
+import { S7CommPlusMemoryArea } from './memory-area.js';
+import { ValueBlob } from './core/blob-values.js';
+import { ValueByte, ValueUSInt, ValueByteArray, ValueUSIntArray } from './core/primitive-values.js';
+
+/** Counts scalar values processed, including failed items, across completed write batches. */
+export class S7CommPlusWriteProgress {
+  constructor(readonly processed: number, readonly total: number) {}
+  clone() { return new S7CommPlusWriteProgress(this.processed, this.total); }
+  deconstruct(): [number, number] { return [this.processed, this.total]; }
+  equals(other: unknown): boolean {
+    return other instanceof S7CommPlusWriteProgress && other.processed === this.processed && other.total === this.total;
+  }
+  getHashCode(): number { return (Math.imul(this.processed, -1521134295) + this.total) | 0; }
+}
+type WriteProgressCallback = (progress: S7CommPlusWriteProgress) => void;
 
 export interface ClientOptions {
   address: string; port?: number; localTsap?: number; remoteTsap?: Buffer;
@@ -61,6 +78,9 @@ export interface ClientOptions {
   tls?: TransportOptions['tls'];
   sessionRole?: S7CommPlusSessionRole;
   securityMode?: S7CommPlusSecurityMode;
+  readPipelineDepth?: number;
+  serverCertificateSha256Pin?: Uint8Array | null;
+  serverCertificateValidator?: ((certificate: Buffer) => boolean) | null;
   legacyPublicKeyId?: string | null; legacyPublicKeyFallbackEnabled?: boolean;
   legacyPublicKeyResolver?: ((fingerprint: string) => Uint8Array) | null;
   legacySessionKeyRefreshEnabled?: boolean; legacySessionKeyRefreshInterval?: number;
@@ -97,6 +117,11 @@ export class S7CommPlusClient extends EventEmitter {
   private disposed = false;
   private readonly legacyOptions: S7CommPlusClientOptions;
   private negotiatedMode: S7CommPlusSecurityMode | null = null;
+  private observedCertificate: Buffer | null = null;
+  /** DER leaf from the last connection attempt. Its presence does not imply trust. */
+  get serverCertificate(): Buffer | null {
+    return this.observedCertificate === null ? null : Buffer.from(this.observedCertificate);
+  }
   private readonly connectOnDemand: boolean;
   private readonly operationTimeout = new AsyncLocalStorage<number>();
   private readonly operationAttempt = new AsyncLocalStorage<{ timeout: number; generation?: number; expired: boolean }>();
@@ -138,6 +163,9 @@ export class S7CommPlusClient extends EventEmitter {
       autoReconnect: options.autoReconnect ?? false,
       sessionRole: options.sessionRole ?? S7CommPlusSessionRole.Hmi,
       securityMode: options.securityMode ?? S7CommPlusSecurityMode.Tls,
+      readPipelineDepth: this.legacyOptions.readPipelineDepth,
+      serverCertificateSha256Pin: this.legacyOptions.serverCertificateSha256Pin,
+      serverCertificateValidator: this.legacyOptions.serverCertificateValidator,
       legacyPublicKeyId: options.legacyPublicKeyId ?? null, legacyPublicKeyResolver: options.legacyPublicKeyResolver ?? null,
       legacyPublicKeyFallbackEnabled: options.legacyPublicKeyFallbackEnabled ?? true,
       legacySessionKeyRefreshEnabled: options.legacySessionKeyRefreshEnabled ?? true,
@@ -151,7 +179,11 @@ export class S7CommPlusClient extends EventEmitter {
       if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 0x7fffffff) throw new RangeError('Timeout must be positive and fit Int32 milliseconds');
     }
     if (![0, 1].includes(this.config.sessionRole)) throw new RangeError('Unsupported session role');
-    if (![0, 1, 2].includes(this.config.securityMode)) throw new RangeError('Unsupported security mode');
+    if (![0, 1, 2, 3].includes(this.config.securityMode)) throw new RangeError('Unsupported security mode');
+    if (!Number.isInteger(this.config.readPipelineDepth) || this.config.readPipelineDepth < 1 || this.config.readPipelineDepth > 16)
+      throw new RangeError('Read pipeline depth must be between 1 and 16.');
+    if (this.config.serverCertificateSha256Pin !== null || this.config.serverCertificateValidator !== null)
+      this.options.validate();
     if (this.config.legacySessionKeyRefreshEnabled) {
       if (!Number.isFinite(this.config.legacySessionKeyRefreshInterval) || this.config.legacySessionKeyRefreshInterval > 0x7fffffff || this.config.legacySessionKeyRefreshInterval <= 0) throw new RangeError('Legacy session-key refresh interval must be positive');
     }
@@ -265,8 +297,9 @@ export class S7CommPlusClient extends EventEmitter {
           languages = (cultureInfo?.languageIds ?? []).filter(id => id > 0).slice(0, S7CommPlusClient.defaultAlarmLanguageCount);
         }
         const effectiveAlarmTextLanguageId = alarmTextLanguageId !== 0 ? alarmTextLanguageId : languages[0] ?? 0;
+        const classNames = await this.tryReadAlarmClassNamesCoreAsync(operationTimeout, signal);
         subscription = new S7CommPlusAlarmSubscription(languages, effectiveAlarmTextLanguageId,
-          S7CommPlusClient.createTextListResolver(textLists));
+          S7CommPlusClient.createTextListResolver(textLists), classNames, this.legacyOptions.logger);
         const { result, subscriptionObjectId } = await this.runOperationAttemptAsync('CreateAlarmSubscription',
           () => this.protocolSession.createAlarmSubscription(languages, subscriptionOptions.initialCreditLimit), operationTimeout, signal);
         this.throwIfAlarmSubscriptionError('CreateAlarmSubscription', result);
@@ -290,6 +323,7 @@ export class S7CommPlusClient extends EventEmitter {
     const subscription = await this.subscribeAlarmsAsync(languageIds, alarmTextLanguageId, textLists, options, signal);
     try {
       const activeAlarms = await snapshotClient.getActiveAlarmsCoreAsync(subscription.alarmTextLanguageId, S7CommPlusClient.createTextListResolver(textLists), signal);
+      for (const alarm of activeAlarms) subscription.applyAlarmClassName(alarm);
       return new S7CommPlusAlarmSubscriptionWithSnapshot(activeAlarms, subscription);
     } catch (error) {
       await subscription.disposeAsync(); throw error;
@@ -339,6 +373,7 @@ export class S7CommPlusClient extends EventEmitter {
     if (!this.config.enableWrites) throw new S7CommPlusWriteDisabledException(this.endpoint);
     const traceRequest = request.clone(); traceRequest.validate();
     const subscriptionOptions = (options ?? new S7CommPlusSubscriptionOptions()).clone(); subscriptionOptions.validate(false);
+    traceRequest.activateOnCreate = subscriptionOptions.activateTisTraceOnCreate;
     let subscription: S7CommPlusTisTraceSubscription | null = null;
     const operationTimeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
     let operationGateAcquired = false;
@@ -561,6 +596,7 @@ export class S7CommPlusClient extends EventEmitter {
         }, subscription.stopToken, false);
       } catch (error) {
         if (subscription.isStopRequested) break;
+        if (error instanceof S7CommPlusException && error.errorCode === S7Consts.errTlsServerCertificateRejected) throw error;
         this.logClientMessage('warning', `Unable to reattach trace ${subscription.traceReference.persistentId} on ${this.endpoint}; retrying.`, error as Error);
       }
       await delay(reconnectDelay, undefined, { signal: subscription.stopToken }); reconnectDelay = Math.min(30000, reconnectDelay * 2);
@@ -618,7 +654,33 @@ export class S7CommPlusClient extends EventEmitter {
     }, signal);
   }
   private static createTextListResolver(textLists: S7CommPlusTextListCatalog | null): ((name: string, value: bigint, languageId: number) => string | null) | null {
-    return textLists === null ? null : (name, value, languageId) => textLists.resolveText(name, value, languageId);
+    return textLists === null ? null : Object.assign(textLists.resolveText.bind(textLists), { languageIds: textLists.languageIds });
+  }
+  getAlarmClassesAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetAlarmClasses', async () => {
+      const { result, classes } = await this.protocolSession.getAlarmClasses();
+      this.throwIfError('GetAlarmClasses', result);
+      return classes ?? [];
+    }, signal);
+  }
+  private async tryReadAlarmClassNamesCoreAsync(timeout: number, signal?: AbortSignal): Promise<ReadonlyMap<number, string>> {
+    signal?.throwIfAborted();
+    try {
+      // Wait for this optional read to finish before starting a subscription on the same connection.
+      const { result, classes } = await this.operationAttempt.run(
+        { timeout: Math.ceil(timeout), generation: this.sessionGeneration, expired: false },
+        () => this.protocolSession.getAlarmClasses());
+      signal?.throwIfAborted();
+      if (result === 0 && classes != null) {
+        const names = new Map<number, string>([[33, 'Acknowledgement'], [34, 'No Acknowledgement']]);
+        for (const item of classes) names.set(item.id, item.name);
+        return names;
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      this.logClientMessage('debug', 'Alarm class metadata could not be read; subscribing without class names.', error as Error);
+    }
+    return new Map();
   }
   getTextListsAsync(signal?: AbortSignal): Promise<S7CommPlusTextListCatalog>;
   getTextListsAsync(languageIds: Iterable<number> | null, signal?: AbortSignal): Promise<S7CommPlusTextListCatalog>;
@@ -697,7 +759,7 @@ export class S7CommPlusClient extends EventEmitter {
     }, signal, true, undefined, allowReconnect, timeout);
   }
   private run<T>(operation: string, action: () => Promise<T>, signal?: AbortSignal, requireConnection = true,
-    onGateAcquired?: () => void, allowReconnect = false, requestTimeout = this.config.requestTimeout): Promise<T> {
+    onGateAcquired?: () => void, allowReconnect = false, requestTimeout = this.config.requestTimeout, perBatchTimeout = false): Promise<T> {
     const ownsOperationAttempts = ['CreateTagSubscription', 'CreateAlarmSubscription', 'CreateTisWatchSubscription', 'CreateTisTraceSubscription', 'AttachTisTraceSubscription', 'ReattachTisTraceSubscription'].includes(operation);
     // Ordinary calls check the client first; subscription creation and invalidation
     // encounter the disposed gate first. Retain its C# diagnostic name without a CLR dependency.
@@ -722,9 +784,10 @@ export class S7CommPlusClient extends EventEmitter {
       try {
         if (requireConnection) await this.ensureConnectedCoreAsync(signal);
         // Disconnect owns its cleanup deadline; subscription creation owns its C# operation attempts.
-        try { return operation === 'disconnect' || ownsOperationAttempts
+        try { return operation === 'disconnect' || ownsOperationAttempts || perBatchTimeout
           ? await action() : await this.runOperationAttempt(operation, action, timeout, dedicated, signal); }
         catch (cause) {
+          if (perBatchTimeout && signal?.aborted && cause === signal.reason) throw cause;
           if (!this.isClientCallbackFailure(cause) && (cause instanceof ProtocolError || cause instanceof RangeError)) this.close(cause);
           const error = this.classifyOperationError(operation, cause);
           if (!allowReconnect || !requireConnection || !this.config.autoReconnect
@@ -736,6 +799,7 @@ export class S7CommPlusClient extends EventEmitter {
         }
       }
       catch (cause) {
+        if (perBatchTimeout && signal?.aborted && cause === signal.reason) throw cause;
         if (!this.isClientCallbackFailure(cause) && (cause instanceof ProtocolError || cause instanceof RangeError)) this.close(cause);
         const error = this.classifyOperationError(operation, cause);
         if (requireConnection && error instanceof S7CommPlusException) {
@@ -861,28 +925,43 @@ export class S7CommPlusClient extends EventEmitter {
   }
   private async connectCore(signal?: AbortSignal, connectingState: 'connecting' | 'reconnecting' = 'connecting'): Promise<void> {
       if (this.isConnected) return;
+      this.observedCertificate = null;
+      const options = this.legacyOptions.clone();
       this.stateChanged(connectingState);
       this.sessionCreated = true;
       this.logClientMessage('information', `Connecting to PLC ${this.endpoint}.`);
       const attempt = this.operationAttempt.getStore();
       try {
-        const result = await this.protocolSession.connect({ ...this.config, connectTimeout: Math.max(1, Math.trunc(this.config.connectTimeout)) }, this.legacyOptions, signal, () => {
+        const result = await this.protocolSession.connect({ ...this.config, connectTimeout: Math.max(1, Math.trunc(this.config.connectTimeout)) }, options, signal, () => {
           if (attempt?.expired) throw new Error('Operation deadline expired');
           this.stateChanged(connectingState); this.sessionInvalidated = false;
         }, this.config.securityMode);
         if (attempt?.expired) return;
+        this.observedCertificate = options.observedServerCertificate;
+        this.legacyOptions.negotiatedSecurityMode = options.negotiatedSecurityMode;
+        this.legacyOptions.legacyPublicKeyFingerprintOverride = options.legacyPublicKeyFingerprintOverride;
         if (typeof result === 'number' && result !== 0) {
           const exception = this.createException('Connect', result);
           this.sessionCreated = false;
           throw exception;
         }
-        signal?.throwIfAborted(); this.negotiatedMode = this.protocolSession.negotiatedSecurityMode; this.stateChanged('connected');
-        this.tagsPerReadRequestMax = this.tagsPerWriteRequestMax = 20;
+        const cached = await this.protocolSession.getCachedCommunicationResources?.();
+        if (attempt?.expired) return;
+        signal?.throwIfAborted();
+        const limits = cached?.result === 0 ? cached.resources : null;
+        this.tagsPerReadRequestMax = Math.max(1, limits?.tagsPerReadRequestMax ?? 20);
+        this.tagsPerWriteRequestMax = Math.max(1, limits?.tagsPerWriteRequestMax ?? 20);
+        this.negotiatedMode = this.protocolSession.negotiatedSecurityMode; this.stateChanged('connected');
         this.logClientMessage('information', `Connected to PLC ${this.endpoint}.`);
       } catch (e) {
         const error = this.classifyOperationBodyError('Connect', e,
           this.config.connectTimeout * (this.config.securityMode === S7CommPlusSecurityMode.Auto ? 2 : 1));
-        if (!attempt?.expired && !this.isClientCallbackFailure(e)) this.close(error);
+        if (!attempt?.expired && !this.isClientCallbackFailure(e)) {
+          this.observedCertificate = options.observedServerCertificate;
+          this.close(error);
+          if (error instanceof S7CommPlusException && error.errorCode === S7Consts.errTlsServerCertificateRejected)
+            this.stateChanged('faulted', error);
+        }
         throw error;
       }
   }
@@ -956,6 +1035,49 @@ export class S7CommPlusClient extends EventEmitter {
     error.name = 'ObjectDisposedException';
     throw Object.assign(error, { objectName });
   }
+  private static byteRange(area: number | S7CommPlusMemoryArea, offset: number, count: number): ItemAddress {
+    let address: ItemAddress;
+    if (typeof area === 'number') {
+      if (!Number.isInteger(area) || area < 1 || area > 65535) throw new RangeError('dbNumber');
+      address = ItemAddress.datablock(area);
+    } else {
+      let id: number;
+      switch (area) {
+        case S7CommPlusMemoryArea.Inputs: id = Ids.NativeObjects_theIArea_Rid; break;
+        case S7CommPlusMemoryArea.Outputs: id = Ids.NativeObjects_theQArea_Rid; break;
+        case S7CommPlusMemoryArea.Markers: id = Ids.NativeObjects_theMArea_Rid; break;
+        default: throw new RangeError('area');
+      }
+      address = new ItemAddress(id, Ids.ControllerArea_ValueActual);
+    }
+    integer(offset, 0x7fffffff, 'byteOffset');
+    if (!integer(count, 0x7fffffff, 'byteCount')) throw new RangeError('byteCount');
+    address.addLocalId(3); // ClassicBlobLocalId
+    address.addLocalId(offset);
+    address.addLocalId(count);
+    return address;
+  }
+  private throwIfByteRangeError(operation: string, address: ItemAddress, itemError: bigint): void {
+    if (itemError !== 0n) throw new S7CommPlusException(operation, this.endpoint, S7Consts.errCliFunctionRefused, false,
+      `PLC item error 0x${itemError.toString(16).toUpperCase().padStart(16, '0')} for byte range ${address.getAccessString()}.`);
+  }
+  async readBytesAsync(area: number | S7CommPlusMemoryArea, byteOffset: number, byteCount: number, signal?: AbortSignal): Promise<Buffer> {
+    const address = S7CommPlusClient.byteRange(area, byteOffset, byteCount);
+    const { value, itemError } = (await this.readAsync([address], signal)).items[0];
+    this.throwIfByteRangeError('ReadBytes', address, itemError);
+    const data = value instanceof ValueBlob || value instanceof ValueByteArray || value instanceof ValueUSIntArray
+      ? value.getValue() : value instanceof ValueByte || value instanceof ValueUSInt ? [value.getValue()] : null;
+    if (data?.length !== byteCount)
+      throw new S7CommPlusException('ReadBytes', this.endpoint, S7Consts.errCliInvalidPlcAnswer, false,
+        `The PLC did not return the requested ${byteCount}-byte range at ${address.getAccessString()}.`);
+    return Buffer.from(data);
+  }
+  async writeBytesAsync(area: number | S7CommPlusMemoryArea, byteOffset: number, data: Uint8Array, signal?: AbortSignal): Promise<void> {
+    requireClrArgument(data, 'data');
+    const address = S7CommPlusClient.byteRange(area, byteOffset, data.length);
+    const result = await this.writeAsync([address], [new ValueBlob(0, data)], signal);
+    this.throwIfByteRangeError('WriteBytes', address, result.items[0].itemError);
+  }
   readAsync(addresses: Iterable<ItemAddress>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusReadResult>>;
   readAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusTagReadResult>>;
   async readAsync(items: Iterable<ItemAddress | PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusReadResult | S7CommPlusTagReadResult>> {
@@ -977,13 +1099,20 @@ export class S7CommPlusClient extends EventEmitter {
     }, signal);
   }
   writeAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>>;
+  writeAsync(tags: Iterable<PlcTag>, progress: WriteProgressCallback | null, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>>;
   writeAsync(addresses: Iterable<ItemAddress>, values: Iterable<ProtocolValue>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>>;
-  async writeAsync(items: Iterable<PlcTag | ItemAddress>, valuesOrSignal?: Iterable<ProtocolValue> | AbortSignal,
+  async writeAsync(items: Iterable<PlcTag | ItemAddress>, valuesOrSignal?: Iterable<ProtocolValue> | AbortSignal | WriteProgressCallback | null,
     signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>> {
     if (valuesOrSignal === undefined || valuesOrSignal instanceof AbortSignal)
       return this.writeTagsAsync(items as Iterable<PlcTag>, valuesOrSignal);
+    if (typeof valuesOrSignal === 'function')
+      return this.writeTagsAsync(items as Iterable<PlcTag>, signal, valuesOrSignal);
     if (items == null) throw new TypeError('Addresses are required');
-    if (valuesOrSignal == null) throw new TypeError('Values are required');
+    if (valuesOrSignal === null) {
+      const tags = [...items];
+      if (tags.length === 0 || !tags.every(item => item instanceof PlcTag)) throw new TypeError('Values are required');
+      return this.writeTagsAsync(tags, signal, null);
+    }
     const addresses = [...items] as ItemAddress[], values = [...valuesOrSignal];
     if (addresses.length !== values.length) throw new TypeError('Address and value counts must match.');
     if (!addresses.length) return new S7CommPlusBatchResult([]);
@@ -1072,6 +1201,60 @@ export class S7CommPlusClient extends EventEmitter {
   }
   browseBlocksAsync(signal?: AbortSignal) {
     return this.executeReadOperationAsync('BrowseBlocks', async () => { const r = await this.protocolSession.browseBlocks(); this.throwIfError('BrowseBlocks', r.result); return r.exploreData ?? []; }, signal);
+  }
+  browseBlocksWithChangeStampsAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('BrowseBlocksWithChangeStamps', async () => {
+      const stamps = new Map<number, string>();
+      const reply = await (this.protocolSession.browseBlocksWithChangeStamps?.(stamps) ?? this.protocolSession.browseBlocks());
+      this.throwIfError('BrowseBlocksWithChangeStamps', reply.result);
+      return { blocks: reply.exploreData ?? [], stamps };
+    }, signal, this.config.browseTimeout);
+  }
+  getPlcStructureHashAsync(signal?: AbortSignal) {
+    return this.executeReadOperationAsync('GetPlcStructureHash', async () => {
+      const { result, hash } = await this.protocolSession.getPlcStructureHash();
+      this.throwIfError('GetPlcStructureHash', result);
+      return hash;
+    }, signal);
+  }
+  resolveDbMembersAsync(dbRelationId: number, paths: Iterable<string>, signal?: AbortSignal) {
+    const requested = prepareDbPaths(dbRelationId, paths);
+    return this.executeReadOperationAsync('ResolveDbMembers', () => resolveDbMembers(this.protocolSession, dbRelationId,
+      requested, false, code => this.throwIfError('ResolveDbMembers', code), signal), signal, this.config.browseTimeout);
+  }
+  resolvePublishedDbMembersAsync(dbRelationId: number, paths: Iterable<string>, signal?: AbortSignal) {
+    const requested = prepareDbPaths(dbRelationId, paths);
+    return this.executeReadOperationAsync('ResolveDbMembers', () => resolveDbMembers(this.protocolSession, dbRelationId,
+      requested, true, code => this.throwIfError('ResolveDbMembers', code), signal), signal, this.config.browseTimeout);
+  }
+  getBlockContentsAsync(relationIds: readonly number[], signal?: AbortSignal, sourceOnly = false) {
+    return this.getBlockBatchAsync(relationIds, signal, sourceOnly, false);
+  }
+  getBlockCallMetadataAsync(blocks: readonly S7CommPlusBlockInfo[], signal?: AbortSignal) {
+    requireClrArgument(blocks, 'blocks');
+    if (blocks.length < 1 || blocks.length > 16 || blocks.some(block => block == null))
+      throw new TypeError('Provide one to sixteen distinct blocks.');
+    return this.getBlockBatchAsync(blocks.map(block => block.relationId), signal, true, true);
+  }
+  private getBlockBatchAsync(relationIds: readonly number[], signal: AbortSignal | undefined, sourceOnly: boolean, callMetadataOnly: boolean) {
+    requireClrArgument(relationIds, 'relationIds');
+    if (relationIds.length < 1 || relationIds.length > 16 || new Set(relationIds).size !== relationIds.length)
+      throw new TypeError('Provide one to sixteen distinct block relation IDs.');
+    const ids = relationIds.map(id => integer(id, 0xffffffff, 'relationId'));
+    return this.executeReadOperationAsync('GetBlockContents', async () => {
+      if (this.protocolSession.getBlockContents) {
+        const { result, contents } = await this.protocolSession.getBlockContents(ids, sourceOnly, callMetadataOnly);
+        this.throwIfError('GetBlockContents', result);
+        return contents;
+      }
+      const blocks = [];
+      for (const id of ids) {
+        const { result, blockContent } = await this.protocolSession.getBlockContent(id);
+        this.throwIfError('GetBlockContent', result);
+        blocks.push(blockContent!);
+      }
+      return blocks;
+    }, signal, this.config.browseTimeout);
   }
   getBlockContentAsync(relationId: number, signal?: AbortSignal) {
     return this.executeReadOperationAsync('GetBlockContent', async () => { const r = await this.protocolSession.getBlockContent(relationId); this.throwIfError('GetBlockContent', r.result); return r.blockContent; }, signal);
@@ -1190,7 +1373,10 @@ export class S7CommPlusClient extends EventEmitter {
     return this.symbolCatalog;
   }
   invalidateSymbolCatalogAsync(signal?: AbortSignal): Promise<void> {
-    return this.run('InvalidateSymbolCatalog', async () => { this.symbolCatalog = null; }, signal, false);
+    return this.run('InvalidateSymbolCatalog', async () => {
+      this.symbolCatalog = null;
+      this.protocolSession.invalidateSymbolMetadata?.();
+    }, signal, false);
   }
   stopCpuAsync(signal?: AbortSignal): Promise<void> { return this.setCpuOperatingStateAsync('StopCpu', 1, signal); }
   startCpuAsync(signal?: AbortSignal): Promise<void> { return this.setCpuOperatingStateAsync('StartCpu', 3, signal); }
@@ -1223,17 +1409,36 @@ export class S7CommPlusClient extends EventEmitter {
       return AggregateTagOperations.completeRead(list, values, itemErrors);
     }, signal);
   }
-  async writeTagsAsync(tags: Iterable<PlcTag>, signal?: AbortSignal): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>> {
+  async writeTagsAsync(tags: Iterable<PlcTag>, signal?: AbortSignal, progress?: WriteProgressCallback | null): Promise<S7CommPlusBatchResult<S7CommPlusWriteResult>> {
     const list = AggregateTagOperations.materialize(tags);
     if (!list.length) return new S7CommPlusBatchResult([]);
-    return this.executeWriteOperationAsync('WriteTags', async () => {
+    const write = async () => {
       for (const tag of list) tag.prepareAggregateWrite();
       const expanded = AggregateTagOperations.expandAggregateTags(list);
-      const itemErrors = await this.writeTagValuesInBatches(this.protocolSession, expanded);
+      const itemErrors: bigint[] = [];
+      const timeout = this.operationTimeout.getStore() ?? this.config.requestTimeout;
+      while (itemErrors.length < expanded.length) {
+        const start = itemErrors.length;
+        const batch = () => this.writeTagBatch(this.protocolSession, expanded, start);
+        if (progress !== undefined) signal?.throwIfAborted();
+        const errors = progress === undefined ? await batch() : await this.runOperationAttemptAsync('WriteTags', batch, timeout, signal);
+        for (const error of errors) itemErrors.push(error);
+        try { progress?.(new S7CommPlusWriteProgress(itemErrors.length, expanded.length)); }
+        catch (error) { this.recordClientCallbackFailure(error); throw error; }
+      }
       return AggregateTagOperations.completeWrite(list, itemErrors);
-    }, signal);
+    };
+    if (progress === undefined) return this.executeWriteOperationAsync('WriteTags', write, signal);
+    if (!this.config.enableWrites) throw new S7CommPlusWriteDisabledException(this.endpoint);
+    return this.run('WriteTags', write, signal, true, undefined, false, this.config.requestTimeout, true);
   }
   private async readTagValuesInBatches(session: IS7CommPlusSession, requestTags: readonly PlcTag[]): Promise<{ values: (ProtocolValue | null)[]; itemErrors: bigint[] }> {
+    if ((this.config.readPipelineDepth > 1 && session.supportsBulkRead)
+      || (requestTags.length > 0 && requestTags.length <= this.tagsPerReadRequestMax)) {
+      const reply = await session.readValues(requestTags.map(tag => tag.address));
+      this.throwIfError('ReadTags', reply.result);
+      return { values: reply.values, itemErrors: reply.errors };
+    }
     const values: (ProtocolValue | null)[] = [], itemErrors: bigint[] = [];
     for (let batchStart = 0; batchStart < requestTags.length; batchStart += this.tagsPerReadRequestMax) {
       const batchCount = Math.min(this.tagsPerReadRequestMax, requestTags.length - batchStart);
@@ -1246,18 +1451,11 @@ export class S7CommPlusClient extends EventEmitter {
     }
     return { values, itemErrors };
   }
-  private async writeTagValuesInBatches(session: IS7CommPlusSession, requestTags: readonly PlcTag[]): Promise<bigint[]> {
-    const itemErrors: bigint[] = [];
-    for (let batchStart = 0; batchStart < requestTags.length; batchStart += this.tagsPerWriteRequestMax) {
-      const batchCount = Math.min(this.tagsPerWriteRequestMax, requestTags.length - batchStart);
-      const addresses: ItemAddress[] = [], values: ProtocolValue[] = [];
-      for (let index = 0; index < batchCount; index++) {
-        const tag = requestTags[batchStart + index]; addresses.push(tag.address); values.push(tag.getWriteValue());
-      }
-      const reply = await session.writeValues(addresses, values); this.throwIfError('WriteTags', reply.result);
-      for (let index = 0; index < batchCount; index++) itemErrors.push(reply.errors[index] ?? 0xffffffffffffffffn);
-    }
-    return itemErrors;
+  private async writeTagBatch(session: IS7CommPlusSession, requestTags: readonly PlcTag[], start: number): Promise<bigint[]> {
+    const batch = requestTags.slice(start, start + this.tagsPerWriteRequestMax);
+    const reply = await session.writeValues(batch.map(tag => tag.address), batch.map(tag => tag.getWriteValue()));
+    this.throwIfError('WriteTags', reply.result);
+    return reply.errors.length === batch.length ? reply.errors : batch.map((_, index) => reply.errors[index] ?? 0xffffffffffffffffn);
   }
   private async readCore(addresses: readonly ItemAddress[]): Promise<ReadResult[]> {
     const { result, values, errors } = await this.protocolSession.readValues(addresses);

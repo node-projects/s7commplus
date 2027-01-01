@@ -28,6 +28,7 @@ internal static class ProtocolRequestsParity
     }
     private sealed class Session : IS7CommPlusProtocolSession
     {
+        public bool IsPlaintextSession => false;
         public int Result;
         public string Route = "none", Hex = "";
         public uint Subscription;

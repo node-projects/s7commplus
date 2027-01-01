@@ -73,7 +73,7 @@ internal static class NullableStringParity
             server.AddStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(version));
             int? result = null; Exception failure = null;
             try { result = (int)typeof(S7CommPlusProtocolSession).GetMethod("legitimate", BindingFlags.NonPublic | BindingFlags.Instance)
-                .Invoke(session, new object[] { server, "password", "" }); }
+                .Invoke(session, new object[] { server, "password", "", false }); }
             catch (Exception error) { failure = error is TargetInvocationException invocation ? invocation.InnerException : error; }
             yield return new { kind = "nullableStringFirmware", input = Units(version), result,
                 errorType = failure?.GetType().Name, message = failure?.Message, parameter = (failure as ArgumentException)?.ParamName };

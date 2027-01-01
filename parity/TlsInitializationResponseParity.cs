@@ -8,7 +8,7 @@ internal static class TlsInitializationResponseParity
         var function = phase == "ssl" ? Functioncode.InitSsl : phase == "create" ? Functioncode.CreateObject : Functioncode.SetMultiVariables;
         S7p.EncodeByte(stream, phase == "setup" ? (byte)2 : (byte)1); S7p.EncodeByte(stream, Opcode.Response);
         S7p.EncodeUInt16(stream, 0); S7p.EncodeUInt16(stream, (ushort)function); S7p.EncodeUInt16(stream, 0);
-        S7p.EncodeUInt16(stream, 1); S7p.EncodeByte(stream, 0x34); S7p.EncodeUInt64Vlq(stream, nonzero ? 3ul : 0ul);
+        S7p.EncodeUInt16(stream, 1); S7p.EncodeByte(stream, phase == "create" ? (byte)0x36 : (byte)0x34); S7p.EncodeUInt64Vlq(stream, nonzero ? 3ul : 0ul);
         if (phase == "create") {
             var ids = metadata == "empty" ? Array.Empty<uint>() : metadata == "single" ? new uint[] { 42 } : new uint[] { metadata == "zero" ? 0u : 42u, 43 };
             S7p.EncodeByte(stream, (byte)ids.Length); foreach (var id in ids) S7p.EncodeUInt32Vlq(stream, id);

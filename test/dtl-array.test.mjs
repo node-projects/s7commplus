@@ -8,7 +8,7 @@ test('DTL arrays match C# companion arrays, direct reads and aggregate transfer'
   for (const v of vectors) {
     const tag = new PlcTagDTLArray('Test', new ItemAddress(), 123);
     tag.value = v.ticks.map(BigInt);
-    if (v.companion) { tag.valueNanosecond = Array.from({ length: v.count }, (_, i) => 123 + i); tag.dtlInterfaceTimestamps = Array.from({ length: v.count }, (_, i) => BigInt(42 + i)); }
+    if (v.companion) { tag.valueNanosecond = Array.from({ length: v.count }, (_, i) => 123 + i); tag.dtlInterfaceTimestamps = Array(v.count).fill(42n); }
     const wire = tag.getWriteValue(), writer = new Writer(); wire.serialize(writer); assert.equal(writer.build().toString('hex'), v.hex);
     if (v.aggregate) {
       const elements = wire.getValue().map(value => { const child = new PlcTagDTL('Element', new ItemAddress(), 123); child.processReadResult(value, 0n); return child; });
@@ -28,4 +28,6 @@ test('DTL arrays reject mismatched metadata and retain values on bad direct read
   const previous = tag.value; tag.processReadResult(new ValueStructArray([new ValueStruct(42)]), 0n);
   assert.equal(tag.quality, 0); assert.equal(tag.value, previous);
   for (const name of ['value', 'valueNanosecond', 'dtlInterfaceTimestamps']) assert.throws(() => { tag[name] = null; });
+  tag.value = [621355968000000000n, 621355968000000000n]; tag.valueNanosecond = [];
+  tag.dtlInterfaceTimestamps = [42n, 43n]; assert.throws(() => tag.getWriteValue(), /same interface timestamp/);
 });

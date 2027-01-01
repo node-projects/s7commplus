@@ -1,12 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
-import { S7CommPlusClientOptions, ProtocolError, ValueStruct } from '../dist/index.js';
+import { S7CommPlusClientOptions, ProtocolError, ValueStruct, Functioncode, Opcode, Writer } from '../dist/index.js';
+import { frames } from '../dist/protocol.js';
 import { LegacyServerSessionRole } from '../dist/internal/legacy-challenge-handshake.js';
 import { S7Consts } from '../dist/net/errors.js';
 
 const transportOptions = { address: '127.0.0.1', port: 102, localTsap: 0x600, remoteTsap: Buffer.from('SIMATIC-ROOT-HMI'), connectTimeout: 100 };
 function options(remoteTsap = 'SIMATIC-ROOT-HMI') { const value = new S7CommPlusClientOptions(); value.address = 'plc'; value.remoteTsap = remoteTsap; return value; }
+
+test('legacy renewal switches keys before queued responses are consumed only on matching authenticated success', async () => {
+  for (const scenario of ['accepted', 'fragmented', 'timerStopped', 'unrelated', 'rejected', 'corrupt']) {
+    const session = new NativeProtocolSession({ readTimeout: 100, disconnect() {} });
+    const wire = session.createTransport(transportOptions), oldKey = Buffer.alloc(24, 1), newKey = Buffer.alloc(24, 0x42);
+    try {
+      session.legacyAuthentication = { sessionKey: Buffer.from(oldKey) };
+      wire.setLegacySessionKey(oldKey);
+      session.legacyChallenge.pendingRenewal = {
+        request: { functionCode: Functioncode.SetVariable, sequenceNumber: 7 }, newSessionKey: newKey,
+      };
+      if (scenario === 'timerStopped') session.stopLegacySessionKeyRefresh();
+      const seq = scenario === 'unrelated' ? 8 : 7;
+      const response = new Writer().u8(Opcode.Response).u16(0).u16(Functioncode.SetVariable).u16(0)
+        .u16(seq).u8(0).vlq(scenario === 'rejected' ? 1n : 0n, 64).vlq(seq + 2).build();
+      const notification = Buffer.from([Opcode.Notification, 1, 2, 3]);
+      const packet = (body, key) => frames(body, 3, 987, key)[0];
+      wire.decode(packet(notification, oldKey));
+      if (scenario === 'fragmented') {
+        wire.decode(packet(response.subarray(0, 10), oldKey).subarray(0, -4));
+        assert.deepEqual(session.legacyAuthentication.sessionKey, oldKey);
+        wire.decode(packet(response.subarray(10), oldKey));
+      } else {
+        const reply = packet(response, oldKey);
+        if (scenario === 'corrupt') reply[5] ^= 1;
+        wire.decode(reply);
+      }
+      const switched = ['accepted', 'fragmented', 'timerStopped'].includes(scenario);
+      wire.decode(packet(notification, switched ? newKey : oldKey));
+      wire.decode(packet(notification, switched ? oldKey : newKey));
+      const mismatch = S7Consts.errS7CommPlusDigestMismatch;
+      for (const result of [0, scenario === 'corrupt' ? mismatch : 0, 0, mismatch])
+        assert.equal((await session.receiveNextS7plusPdu(100)).result, result, scenario);
+      assert.equal(session.legacyChallenge.hasPendingRenewal, !switched);
+    } finally { session.closeTransport(); }
+  }
+});
 
 test('legacy session owns the authentication service and keys, including digest version selection and cleanup', async () => {
   const session = new NativeProtocolSession({ readTimeout: 100, disconnect() {} });
@@ -20,7 +58,10 @@ test('legacy session owns the authentication service and keys, including digest 
   assert.deepEqual(key, Buffer.alloc(24)); assert.deepEqual(session.legacyAuthentication.sessionKey, renewed);
   assert.notEqual(session.legacyAuthentication.sessionKey, renewed); renewed.fill(0);
   const ownedKey = session.legacyAuthentication.sessionKey;
+  const pendingKey = Buffer.alloc(24, 0x77);
+  challenge.pendingRenewal = { request: { functionCode: Functioncode.SetVariable, sequenceNumber: 8 }, newSessionKey: pendingKey };
   await session.disconnectTransport(); assert.deepEqual(ownedKey, Buffer.alloc(24));
+  assert.equal(challenge.hasPendingRenewal, false); assert.deepEqual(pendingKey, Buffer.alloc(24));
   assert.equal(session.legacyAuthentication, undefined); assert.equal(session.legacyDigestActive, false);
   assert.equal(session.sessionId, 0); assert.equal(session.serverSessionVersion, undefined); assert.equal(session.legacyChallenge, challenge);
 });

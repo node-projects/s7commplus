@@ -30,7 +30,12 @@ for (const [group, path] of groups) {
     }
     if (!entries.length || initializer.replace(entryPattern, '').trim()) throw new Error('Unsupported Softdatatype.Types entry');
     const fields = JSON.stringify(Object.fromEntries(values), null, 2).slice(0, -2);
-    generated += `export const ${group} = ${fields},\n  types: new Map<number, string>(${JSON.stringify(entries, null, 2)})\n} as const;\n`;
+    generated += `export const ${group} = ${fields},
+  hasAlignedArrayRows(softdatatype: number): boolean {
+    return softdatatype === this.S7COMMP_SOFTDATATYPE_BOOL || softdatatype === this.S7COMMP_SOFTDATATYPE_BBOOL;
+  },
+  types: new Map<number, string>(${JSON.stringify(entries, null, 2)})
+} as const;\n`;
   } else generated += `export const ${group} = ${JSON.stringify(Object.fromEntries(values), null, 2)} as const;\n`;
 }
 const constants = resolve(packageRoot, 'src/constants.ts');

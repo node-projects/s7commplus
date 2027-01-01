@@ -5,7 +5,7 @@ import * as driver from '../dist/index.js';
 
 test('request classes reproduce C# wire bytes, lengths and diagnostics', () => {
   const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'basicRequest');
-  assert.equal(vectors.length, 240);
+  assert.equal(vectors.length, 288);
   for (const vector of vectors) {
     const request = vector.input === 'InitSslRequest'
       ? new driver.InitSslRequest(vector.version, vector.sequence, vector.sample) : new driver[vector.input](vector.version);
@@ -19,6 +19,7 @@ test('request classes reproduce C# wire bytes, lengths and diagnostics', () => {
       request.transportFlags = 0x74;
     }
     if (request instanceof driver.GetVarSubstreamedRequest) {
+      request.useOldFirmwareV2IntegrityFraming = vector.oldFraming;
       request.inObjectId = vector.sample;
       request.address = vector.sample & 0xffff;
       request.transportFlags = 0x74;

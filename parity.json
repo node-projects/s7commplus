@@ -3,6 +3,9 @@
   "completeCSharpFeatureParity": true,
   "runtime": "native-nodejs-no-dotnet",
   "implemented": [
+    "6.18.0: plaintext negotiation, TLS certificate pinning, session key renewal, receive queue completion and read pipelining with ordered per-item results.",
+    "6.18.0: symbol browsing and metadata invalidation, standard byte access, nested DB member resolution, array row alignment, declared string lengths, packed DTL arrays, catalog v5 and write progress.",
+    "6.18.0: block batches and change stamps, call metadata, PLC interface parsing, alarm classes and acknowledgement handling, ProDiag names and updated TIS polling.",
     "Full native C# feature port, preserving class/method responsibilities with TypeScript naming and the documented runtime adaptations; no .NET runtime or bridge.",
     "TCP/COTP/ISO transport, framing/reassembly, raw receive channels, TLS exporter/key logging and a single node:tls backend for both C# backend identifiers.",
     "Legacy challenge authentication, public-key discovery/cache/catalogs, session protection, integrity/digest validation and native Harpo/OMS cryptography.",
@@ -29,6 +32,24 @@
     "network": "local TCP/COTP/TLS simulator",
     "realPlcValidated": false,
     "acceptance": {
+      "completedAt": "2027-01-01",
+      "version": "6.18.0",
+      "nodeVersion": "24.19.0",
+      "nodeTests": 861,
+      "sourceAndGeneratedChecks": "passed",
+      "installedPackageChecks": "passed",
+      "csharpTests": {
+        "net48": 627,
+        "net8": 640
+      },
+      "publicApiTypes": 184,
+      "publicApiMembers": 1700,
+      "internalApiTypes": 182,
+      "nodeValidation": "765 passed on the first run. After fixes all 143 tests across the 15 affected files and three related suites passed, covering all 96 initial failures.",
+      "frameworkEncodingChecks": "passed",
+      "publicAndInternalApiChecks": "passed"
+    },
+    "previousAcceptance": {
       "completedAt": "2026-10-02",
       "nodeVersion": "24.12.0",
       "nodeTests": 783,
@@ -414,7 +435,7 @@
     "C# generated constants and source-drift review gate"
   ],
   "sourceProvenance": "csharp-source.json",
-  "sourceRepository": "https://github.com/jogibear9988/S7CommPlusDriver",
-  "sourceBaseCommit": "e1604c5fed4120c5ea68840088886bf3d6cd63a5",
+  "sourceRepository": "https://github.com/dotnetprojects/S7CommPlusDriver",
+  "sourceBaseCommit": "b4b94acc768bf1eaac54183182e69b72128201e7",
   "sourceOverlay": null
 }

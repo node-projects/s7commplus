@@ -67,9 +67,9 @@ test('active S7Client discards partial packets on timeout and resumes like the C
     if (!prefixDelivered) tcpSocket.once('data', () => { prefixDelivered = true; });
     const receivePacket = wire.client.recvIsoPacket.bind(wire.client);
     wire.client.recvIsoPacket = async () => {
-      const length = await receivePacket();
-      if (prefixDelivered && length === 0 && wire.client.lastErrorCode === vector.firstResult) timedOut();
-      return length;
+      const packet = await receivePacket();
+      if (prefixDelivered && packet.length === 0 && packet.receiveError === vector.firstResult) timedOut();
+      return packet;
     };
     peer.write(Buffer.from(vector.prefixHex, 'hex'));
     await timeoutObserved;

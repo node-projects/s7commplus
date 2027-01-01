@@ -1,4 +1,5 @@
 import type { ConnectionOptions } from 'node:tls';
+import type { S7CommPlusClientOptions } from './client-options.js';
 import { EventEmitter } from 'node:events';
 import { FrameDecoder, frames } from './protocol.js';
 import { S7Client } from './net/s7-client.js';
@@ -7,6 +8,7 @@ import { S7CommPlusErrorClassifier } from './internal/error-classifier.js';
 import { S7CommPlusProtocolConstants } from './internal/protocol-constants.js';
 
 export interface TransportOptions {
+  clientOptions?: S7CommPlusClientOptions;
   address: string; port: number; localTsap: number; remoteTsap: Buffer;
   connectTimeout: number; tls?: Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername' | 'rejectUnauthorized'>;
 }
@@ -74,7 +76,8 @@ export class IsoTransport extends EventEmitter {
     if (this.closed) throw new Error('Transport closed');
     await this.sendQueue;
     if (this.closed) throw new Error('Transport closed');
-    const result = await this.client.sslActivate(S7CommPlusTlsBackend.OpenSsl, this.options.tls);
+    const result = await this.client.sslActivate(this.options.clientOptions?.tlsBackend ?? S7CommPlusTlsBackend.OpenSsl,
+      this.options.tls, this.options.clientOptions);
     if (result !== 0) { const error = this.createError('TLS', result); this.fail(error); throw error; }
     if (this.closed) throw new Error('Transport closed');
   }
@@ -83,12 +86,14 @@ export class IsoTransport extends EventEmitter {
     if (!secret) throw new Error('TLS not active');
     return secret;
   }
-  send(payload: Buffer, version: number, reportFailure = true): Promise<void> {
+  send(payload: Buffer, version: number, reportFailure = true, allowTransportFragmentation = false): Promise<void> {
     if (this.closed) throw new Error('Transport closed');
     const maxPayload = this.tpduSize - S7CommPlusProtocolConstants.tpktHeaderLength - S7CommPlusProtocolConstants.cotpHeaderLength
       - S7CommPlusProtocolConstants.tlsRecordHeaderLength - S7CommPlusProtocolConstants.tlsAesGcmRecordOverhead
       - S7CommPlusProtocolConstants.s7CommPlusHeaderLength - S7CommPlusProtocolConstants.s7CommPlusTrailerLength;
-    const packets = frames(payload, version, maxPayload, this.legacySessionKey);
+    // Multi-variable reads can span transport packets under a single S7 header.
+    // frames() enforces the lower digest-inclusive limit on protected legacy frames.
+    const packets = frames(payload, version, allowTransportFragmentation ? 0xffff : maxPayload, this.legacySessionKey);
     return this.enqueueSend(async () => {
       for (const frame of packets) {
         await this.client.send(frame);

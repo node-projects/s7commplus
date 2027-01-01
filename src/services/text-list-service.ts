@@ -27,16 +27,19 @@ export class S7CommPlusTextListService {
     if (requestedLanguages.some(id => !Number.isInteger(id) || id < 0 || id > 65535))
       return { result: S7Consts.errCliInvalidParams, catalog: empty };
     const lists: S7CommPlusTextList[] = [];
-    let result = await this.tryReadLibrary(0, 0x8a370000, S7CommPlusTextListScope.LanguageIndependent, lists);
+    // Keep the text pool local to this catalog, including language-independent entries.
+    const texts = new Map<string, string>();
+    let result = await this.tryReadLibrary(0, 0x8a370000, S7CommPlusTextListScope.LanguageIndependent, lists, texts);
     if (result !== 0) return { result, catalog: empty };
     for (const languageId of requestedLanguages) {
       if (languageId === 0) continue;
-      result = await this.tryReadLibrary(languageId, 0x8a370000 + languageId, S7CommPlusTextListScope.LanguageSpecific, lists);
+      result = await this.tryReadLibrary(languageId, 0x8a370000 + languageId, S7CommPlusTextListScope.LanguageSpecific, lists, texts);
       if (result !== 0) return { result, catalog: empty };
     }
     return { result: 0, catalog: new S7CommPlusTextListCatalog(requestedLanguages, lists) };
   }
-  private async tryReadLibrary(languageId: number, relationId: number, scope: S7CommPlusTextListScope, lists: S7CommPlusTextList[]): Promise<number> {
+  private async tryReadLibrary(languageId: number, relationId: number, scope: S7CommPlusTextListScope, lists: S7CommPlusTextList[],
+    texts: Map<string, string>): Promise<number> {
     const { result, response } = await this.requests.explore(relationId, null, 0);
     if (result !== 0) return result;
     const library = response?.objects?.find(obj => obj.classId === Ids.TextLibraryClassRID);
@@ -45,20 +48,26 @@ export class S7CommPlusTextListService {
     if (!(offsetArea instanceof ValueBlobArray) || !(stringArea instanceof ValueBlob)) return S7Consts.errIsoInvalidPDU;
     const offsets = offsetArea.getValue(), strings = stringArea.getValue();
     if (offsets === null || offsets.length < 2 || strings === null) return S7Consts.errIsoInvalidPDU;
-    return S7CommPlusTextListService.decodeTextListLibrary(requireClrReference(offsets[0]).getValue(), requireClrReference(offsets[1]).getValue(), strings, languageId, scope, lists);
+    return S7CommPlusTextListService.decodeTextListLibrary(requireClrReference(offsets[0]).getValue(), requireClrReference(offsets[1]).getValue(), strings, languageId, scope, lists, texts);
   }
   static decodeTextListLibrary(listTable: Buffer | null, entryTable: Buffer | null, stringTable: Buffer | null,
-    languageId: number, scope: S7CommPlusTextListScope, lists: S7CommPlusTextList[]): number {
+    languageId: number, scope: S7CommPlusTextListScope, lists: S7CommPlusTextList[], texts: Map<string, string> | null = null): number {
     const invalid = S7Consts.errIsoInvalidPDU;
     if (!listTable || !entryTable || !stringTable || listTable.length < 20) return invalid;
     let pos = 20;
     const listCount = listTable.readUInt32LE(16), decodedTexts = new Map<number, string>();
+    texts ??= new Map<string, string>();
     for (let i = 0; i < listCount; i++) {
       if (pos + 6 > listTable.length) return invalid;
       const listId = listTable.readUInt16LE(pos), entryOffset = listTable.readUInt32LE(pos + 2); pos += 6;
       const entries = this.tryReadEntries(entryTable, stringTable, entryOffset, decodedTexts, true)
         ?? this.tryReadEntries(entryTable, stringTable, entryOffset, decodedTexts, false);
       if (entries === null) return invalid;
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index], existing = texts.get(entry.text);
+        if (existing === undefined) texts.set(entry.text, entry.text);
+        else entries[index] = new S7CommPlusTextListEntry(entry.from, entry.to, existing);
+      }
       lists.push(new S7CommPlusTextList(listId, languageId, scope,
         listId >= 512 && listId < 32768 ? S7CommPlusTextListType.User : S7CommPlusTextListType.System, entries));
     }

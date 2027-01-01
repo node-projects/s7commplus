@@ -1,13 +1,19 @@
 # s7commplus
 
-Native Node.js/TypeScript S7CommPlus driver for Siemens PLCs.
+[![npm version](https://img.shields.io/npm/v/s7commplus)](https://www.npmjs.com/package/s7commplus)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
+[![Driver parity](https://github.com/node-projects/s7commplus/actions/workflows/parity.yml/badge.svg)](https://github.com/node-projects/s7commplus/actions/workflows/parity.yml)
+[![License](https://img.shields.io/badge/license-LGPL--3.0--or--later-blue)](https://github.com/node-projects/s7commplus/blob/main/LICENSE)
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/jogibear9988)
 
-Native TypeScript port of the C# driver, requiring Node.js 22 or newer. The
-installed package has no .NET runtime, C# bridge or native addon dependency.
-It uses Node's built-in TCP, TLS and crypto modules plus the JavaScript `saxes`
-XML parser. Licensed under LGPL-3.0-or-later.
+**s7commplus** connects Node.js applications to Siemens PLCs using S7CommPlus.
+It is a native TypeScript port of the C# driver
+[dotnetprojects/S7CommPlusDriver](https://github.com/dotnetprojects/S7CommPlusDriver).
+The port targets [C# 6.18.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.18.0).
+It runs on Node.js 22 or newer using built-in TCP, TLS and crypto modules.
+No .NET runtime, bridge or native addon is required.
 
-The implementation covers the C# feature set: TLS and legacy challenge
+The driver supports TLS, legacy challenge and plaintext
 connections and legitimation, scalar/array/sparse/structured values, typed and
 symbolic tag reads/writes, CPU metadata/control, block content and structure,
 symbol comments, text lists, alarms, tag/alarm subscriptions, alarm snapshots,
@@ -15,31 +21,26 @@ and TIS watch/online block view/trace jobs. Required Harpo/OMS cryptography is
 implemented natively. The two C# TLS backend identifiers map to one `node:tls`
 backend.
 
-Implementation and source review are complete within the documented native driver
-profile. Validation verifies all 783 Node tests and all 229 C# tests on each
-of .NET 8 and Framework 4.8, including the fresh C# oracle, source/generated-table
-and API checks, Framework encodings, and installed-package TypeScript/runtime
-checks. `parity.json` records full feature parity and the npm release guard passes.
-Detailed comparison evidence and review history live in `PORTING.md`.
+The tests compare native results with the C# driver and use local TCP/COTP/TLS
+simulators. This port has yet to be validated on a physical PLC.
+See [UPSTREAM.md](https://github.com/node-projects/s7commplus/blob/main/UPSTREAM.md)
+for the reviewed source revision and synchronization process.
 
-Real PLC validation has not been performed for this port; network tests use local
-TCP/COTP/TLS simulators and actual C# oracle comparisons. No npm package has been
-published by this change; registry configuration is described below.
+## Support the project
 
-The standalone source lives in [node-projects/s7commplus](https://github.com/node-projects/s7commplus).
-It is based on C# commit [`e1604c5fed4120c5ea68840088886bf3d6cd63a5`](https://github.com/jogibear9988/S7CommPlusDriver/commit/e1604c5fed4120c5ea68840088886bf3d6cd63a5).
-No uncommitted C# source patch is needed. Source provenance and update
-instructions are documented in [UPSTREAM.md](UPSTREAM.md).
+You can support maintenance and C# compatibility testing on
+[GitHub Sponsors](https://github.com/sponsors/jogibear9988) or
+[Patreon](https://www.patreon.com/jogibear9988).
 
 ## Usage
 
 ```sh
-npm install @dotnetprojects/s7commplusdriver
+npm install s7commplus
 ```
 
 ```js
 import { readFileSync } from 'node:fs';
-import { S7CommPlusClient, ItemAddress, Datatype, value } from '@dotnetprojects/s7commplusdriver';
+import { S7CommPlusClient, ItemAddress, Datatype, value } from 's7commplus';
 
 const client = new S7CommPlusClient({
   address: '192.168.0.10',
@@ -63,6 +64,26 @@ try {
   await client.dispose();
 }
 ```
+
+### Read a range of bytes
+
+With a connected client, use a DB number for a standard-access data block or
+an `S7CommPlusMemoryArea` member for a controller area. The offset and length
+are both in bytes.
+
+```js
+import { S7CommPlusMemoryArea } from 's7commplus';
+
+const dbBytes = await client.readBytesAsync(1, 0, 8);
+const markers = await client.readBytesAsync(S7CommPlusMemoryArea.Markers, 0, 4);
+console.log(dbBytes.toString('hex'), markers.toString('hex'));
+```
+
+For optimized DBs, use symbolic access. `getTagsBySymbolsAsync()` resolves a list
+of names. `resolveDbMembersAsync()` accepts a DB relation ID and relative paths
+when you need the storage section and bit offset of individual members.
+
+### Connection and operation lifecycle
 
 The package is ESM and ships TypeScript declarations and source maps. Methods
 return promises and accept an optional `AbortSignal`. One client serializes its
@@ -126,9 +147,10 @@ or pass a language collection and the LCID to expose through `alarmTexts`.
 after the separate snapshot client. It starts the live subscription before reading
 active alarms and disposes that subscription if the snapshot read fails.
 
-TLS certificate validation is enabled by default. For a deliberate compatibility
-setup with untrusted PLC certificates, `tls: { rejectUnauthorized: false }` opts
-out of peer identity verification. Pre-TLS firmware uses the native legacy
+TLS and certificate validation are enabled by default. For a PLC with a private
+issuer, configure its CA as shown above. The `serverCertificateSha256Pin` option accepts
+the 32-byte SHA-256 digest of a known certificate in explicit TLS mode.
+Pre-TLS firmware uses the native legacy
 challenge implementation described above. `password` and `username`
 support password legitimation within a TLS session, which is a different protocol
 from pre-TLS challenge authentication.
@@ -179,14 +201,15 @@ npm run check:api
 npm run check:internal-api
 npm test
 npm run test:package
-dotnet test /absolute/path/to/S7CommPlusDriver/src/S7CommPlusDriver.Tests/S7CommPlusDriver.Tests.csproj --configuration Release --framework net8.0
+# Run from the C# checkout so the SDK uses its global.json test runner.
+dotnet test --project src/S7CommPlusDriver.Tests/S7CommPlusDriver.Tests.csproj --configuration Release --framework net8.0
 ```
 
 .NET 9 SDK and .NET 8 runtime are required only for repository development and
 cross-language tests. They are not required by the npm package.
 
-Legacy authentication is a native port of HarpoS7 1.1.4, matching the NuGet
-version used by C#. The proposed replacements described in HarpoS7 issue #28
+Legacy authentication matches the C# driver's HarpoS7 1.2.0 dependency.
+The proposed replacements described in HarpoS7 issue #28
 are deferred until they ship in HarpoS7 and the C# dependency is updated.
 TypeScript has no Harpo or .NET runtime dependency.
 
@@ -227,19 +250,14 @@ npm use the same validated SemVer release tag, with an optional leading `v`.
 Four-part assembly versions are rejected. Stable packages use the npm `latest`
 tag; prereleases use `next`.
 
-The npm job checks the full-port manifest, creates one npm tarball, publishes
-that exact `.tgz`, then attaches the same file to this repository's GitHub release. It does not
-repack between publication and upload. Local build/test/package commands do not
-publish to a registry.
+The workflow checks full parity, packs once, verifies both checksums and attaches
+`s7commplus-<version>.tgz` to the [GitHub release](https://github.com/node-projects/s7commplus/releases).
+It publishes those same bytes to npm using GitHub Actions OIDC. A retry skips
+publication only when the registry already contains an identical tarball.
 
-Before publishing, ensure the publishing account owns the
-`@dotnetprojects/s7commplusdriver` package/scope and configure the GitHub Actions
-`NPM_TOKEN` secret in this repository with publishing access (or configure npm
-trusted publishing for this repository's `release.yml` workflow). Existing
-NuGet publication uses `NUGET_API_KEY` in the C# repository.
-No package has been published as part of this repository change. Registry
-publication is not atomic across NuGet and npm; inspect partial failures before
-rerunning a release.
+The first release needs an authenticated maintainer to publish the verified
+release asset and configure npm trusted publishing for `node-projects/s7commplus`
+and workflow `release.yml`. Subsequent releases require no stored npm token.
 
 This repository's `parity.yml` CI reconstructs the recorded C# commit and source
 patch, then checks the complete port on Node 22/24 and Windows/Linux. The

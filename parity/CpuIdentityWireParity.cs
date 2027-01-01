@@ -18,16 +18,16 @@ internal static class CpuIdentityWireParity
             new byte[] { 1, 2, 255, 0, 1, 2 }.CopyTo(identity, 47);
             if (mode == "identityByte") identity[8] = identity[28] = (byte)argument;
             PValue[] values = {
+                new ValueBlob(0, identity), new ValueWString("CPU Grüße"),
                 new ValueUSIntArray(new byte[] { 20, 1, 0, 123, 2, 3, 4, 5, 6 }),
-                new ValueWString("CPU Grüße"), new ValueBlob(0, identity),
                 new ValueWStringArray(new[] { "v1", "v2", "Project 測試", "ignored" })
             };
-            if (mode == "versionsPrefix") values[0] = new ValueUSIntArray(((ValueUSIntArray)values[0]).GetValue().Take(argument).ToArray());
-            if (mode == "identityPrefix") values[2] = new ValueBlob(0, identity.Take(argument).ToArray());
+            if (mode == "versionsPrefix") values[2] = new ValueUSIntArray(((ValueUSIntArray)values[2]).GetValue().Take(argument).ToArray());
+            if (mode == "identityPrefix") values[0] = new ValueBlob(0, identity.Take(argument).ToArray());
             if (mode == "wrongType") values[argument] = new ValueDInt(17);
             if (mode == "projectScalar") values[3] = new ValueWString("scalar");
             if (mode == "projectPrefix") values[3] = new ValueWStringArray(new[] { "v1", "v2", "Project 測試", "ignored" }.Take(argument).ToArray());
-            var session = new TisTraceParity.Session(); var replies = new List<object>(); var requests = new List<object>();
+            var session = new TisTraceParity.Session { CheckResult = 0 }; var replies = new List<object>(); var requests = new List<object>();
             var index = 0;
             session.OnRequest = request => {
                 var streamed = (GetVarSubstreamedRequest)request;

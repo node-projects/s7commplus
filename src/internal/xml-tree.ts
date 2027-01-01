@@ -6,9 +6,11 @@ import { XmlDeclarationProcessor } from './xml-declaration-processor.js';
 export interface XmlElement {
   local: string; uri: string; attributes: Map<string, string>; allAttributes: { local: string; value: string }[]; children: XmlElement[]; text: string;
 }
-export function parseXml(xml: string, options: { preserveWhitespace?: boolean } = {}): XmlElement {
-  const source = XmlDtdProcessor.process(XmlDeclarationProcessor.process(xml));
+export function parseXml(xml: string, options: { preserveWhitespace?: boolean; prohibitDtd?: boolean } = {}): XmlElement {
+  const declared = XmlDeclarationProcessor.process(xml);
+  const source = options.prohibitDtd ? declared : XmlDtdProcessor.process(declared);
   const parser = new SaxesParser({ xmlns: true }), stack: XmlElement[] = [];
+  if (options.prohibitDtd) parser.on('doctype', () => { throw new Error('DTD is prohibited.'); });
   const preserveSpace: boolean[] = [];
   let root: XmlElement | undefined;
   parser.on('opentag', tag => {

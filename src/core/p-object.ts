@@ -5,8 +5,9 @@ import { toProtocolValue } from './value-conversion.js';
 import { ElementID } from '../constants.js';
 import { encodeValue, type PValue } from '../values.js';
 import { PValue as ProtocolValue } from './p-value.js';
-import { PVartypeList } from './p-vartype-list.js';
+import { PVartypeList, type PVartypeListElement } from './p-vartype-list.js';
 import { PVarnameList } from './p-varname-list.js';
+import { PTagDescription } from './p-tag-description.js';
 import { defineClrDictionaryField, addClrDictionaryEntry, getClrDictionaryEntry } from '../internal/clr-dictionary-map.js';
 import { requireClrReference } from '../internal/clr-reference.js';
 
@@ -51,6 +52,12 @@ export class PObject implements PObjectData {
 
   addAttribute(attributeId: number, value: PValue): void {
     addClrDictionaryEntry(this.attributes, attributeId, value);
+  }
+  addTagDescription(name: string | null, element: PVartypeListElement): void {
+    this.vartypeList ??= new PVartypeList();
+    this.varnameList ??= new PVarnameList();
+    (this.vartypeList.elements ??= []).push(element);
+    (this.varnameList.names ??= []).push(name ?? '');
   }
   setDecodedAttribute(attributeId: number, value: PValue): void { requireClrReference(this.attributes).set(attributeId, value); }
   getAttribute(attributeId: number): PValue {
@@ -137,8 +144,12 @@ export class PObject implements PObjectData {
           object.addRelation(id, buffer.u32());
           break;
         }
-        case ElementID.StartOfTagDescription:
-          break; // Marker on old S7-1200 firmware, as in S7p.DecodeObject.
+        case ElementID.StartOfTagDescription: {
+          const tag = PTagDescription.deserialize(buffer);
+          object.addTagDescription(tag.name, tag.element);
+          break;
+        }
+        case ElementID.TerminatingTagDescription: break;
         case ElementID.VartypeList: {
           const typeList = new PVartypeList();
           typeList.deserialize(buffer);

@@ -43,7 +43,7 @@ test('ISO-2022-KR scalar and array STRING tags include mode/escape bytes in fixe
   const array = new PlcTagStringArray('Test', new ItemAddress(), 123, 64); array.setStringEncoding('iso-2022-kr'); array.value = [input, input];
   const arrayWire = array.getWriteValue(); assert.equal(arrayWire.getValue().length, 132);
   array.processReadResult(arrayWire, 0n); assert.deepEqual(array.value.map(units), [vector.decodedUnits, vector.decodedUnits]);
-  const short = new PlcTagString('Short', new ItemAddress(), 123, 5); short.setStringEncoding('iso-2022-kr'); short.value = '한';
-  assert.throws(() => short.getWriteValue(), RangeError);
+  const short = new PlcTagString('Short', new ItemAddress(), 123, 5); short.setStringEncoding('iso-2022-kr');
+  assert.throws(() => { short.value = '한'; }, { name: 'ArgumentOutOfRangeException', paramName: 'Value' });
   short.value = '~'; assert.equal(short.getWriteValue().getValue()[1], 1);
 });

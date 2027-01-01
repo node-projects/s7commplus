@@ -4,7 +4,9 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop') { throw 'Run this check with powershell.exe, not pwsh.' }
 . (Join-Path $PSScriptRoot 'framework-encoding-aliases.ps1')
 $oraclePath = Join-Path $PSScriptRoot '../test/parity-vectors.json'
-$vectors = Get-Content -LiteralPath $oraclePath -Raw | ConvertFrom-Json
+# Avoid materializing every unrelated protocol fixture as a PowerShell object.
+$vectors = node (Join-Path $PSScriptRoot 'framework-vectors.mjs') $oraclePath | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Unable to select Framework encoding vectors.' }
 $tables = @($vectors | Where-Object { $_.kind -eq 'codePageTable' })
 $units = New-Object char[] 65536
 for ($index = 0; $index -lt $units.Length; $index++) { $units[$index] = [char]$index }

@@ -14,6 +14,11 @@ export class S7CommPlusException extends Error {
     this.name = new.target.name;
   }
 }
+export class S7CommPlusMetadataUnavailableException extends S7CommPlusException {
+  constructor(operation: string | null, endpoint: string, message: string) {
+    super(operation, endpoint, S7Consts.errS7CommPlusMetadataUnavailable, false, message);
+  }
+}
 export class S7CommPlusConnectionException extends S7CommPlusException {}
 export class S7CommPlusTisWatchUnavailableException extends S7CommPlusException {}
 export class S7CommPlusLegitimationException extends S7CommPlusException {}

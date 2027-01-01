@@ -56,27 +56,26 @@ export class FrameDecoder {
     const copy = key ? Buffer.from(key) : undefined;
     this.legacySessionKey?.fill(0); this.legacySessionKey = copy;
   }
-  private packetException(name: string, message: string): never {
-    const error = new RangeError(message); error.name = name; throw error;
-  }
+
   /** C# OnDataReceived framing for a complete plaintext receive callback. */
   pushPacket(packet: Buffer): Buffer[] {
     if (this.version === undefined) { this.parts = []; this.size = 0; }
-    if (packet.length === 0) this.packetException('IndexOutOfRangeException', 'Index was outside the bounds of the array.');
+    if (!packet || packet.length < 4) {
+      this.publishProtocolError(S7Consts.errIsoInvalidPDU, 'Truncated S7CommPlus header'); return [];
+    }
     if (packet[0] !== S7CommPlusProtocolConstants.frameMarker) {
       this.publishProtocolError(S7Consts.errIsoInvalidPDU1, 'Invalid S7CommPlus frame header'); return [];
     }
-    if (packet.length < 2) this.packetException('IndexOutOfRangeException', 'Index was outside the bounds of the array.');
     const version = packet[1];
     if (![1, 2, 3, 0xfe].includes(version)) {
       this.publishProtocolError(S7Consts.errIsoInvalidPDU2, 'Invalid S7CommPlus frame header'); return [];
     }
-    if (packet.length < 4) this.packetException('IndexOutOfRangeException', 'Index was outside the bounds of the array.');
     const length = packet.readUInt16BE(2);
     if (length === 0) return [];
-    const countMessage = "Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection. (Parameter 'count')";
+    if (length > packet.length - 4) {
+      this.publishProtocolError(S7Consts.errIsoInvalidPDU, 'Truncated S7CommPlus payload'); return [];
+    }
     if (version === 0xfe) {
-      if (length > packet.length - 4) this.packetException('ArgumentOutOfRangeException', countMessage);
       const pendingVersion = this.version;
       this.parts = []; this.size = 0; this.version = undefined;
       if (pendingVersion !== undefined) {
@@ -90,15 +89,10 @@ export class FrameDecoder {
         this.publishProtocolError(S7Consts.errS7CommPlusDigestMismatch, 'Legacy packet digest field is truncated'); return [];
       }
       const bodyLength = length - LegacyOmsConstants.packetDigestFieldLength, bodyOffset = 4 + LegacyOmsConstants.packetDigestFieldLength;
-      if (this.size > 0 && bodyLength > packet.length - bodyOffset) {
-        this.packetException('ArgumentException', "Source array was not long enough. Check the source index, length, and the array's lower bounds. (Parameter 'sourceArray')");
-      }
       if (this.size === 0) {
-        if (packet.length < 5) this.packetException('IndexOutOfRangeException', 'Index was outside the bounds of the array.');
         if (packet[4] !== LegacyOmsConstants.packetDigestLength) {
           this.publishProtocolError(S7Consts.errS7CommPlusDigestMismatch, 'Legacy packet digest mismatch'); return [];
         }
-        if (bodyOffset > packet.length || bodyLength > packet.length - bodyOffset) this.packetException('ArgumentOutOfRangeException', 'Specified argument was out of the range of valid values.');
         const expected = Buffer.alloc(LegacyOmsConstants.packetDigestLength);
         HarpoPacketDigest.calculateDigest(expected, packet.subarray(bodyOffset, bodyOffset + bodyLength), this.legacySessionKey);
         if (!timingSafeEqual(expected, packet.subarray(5, bodyOffset))) {
@@ -107,7 +101,6 @@ export class FrameDecoder {
       }
       body = packet.subarray(bodyOffset, bodyOffset + bodyLength);
     } else {
-      if (length > packet.length - 4) this.packetException('ArgumentOutOfRangeException', countMessage);
       body = packet.subarray(4, 4 + length);
     }
     const initialVersion = this.version ?? version;

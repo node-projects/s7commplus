@@ -10,6 +10,7 @@ export interface IS7CommPlusProtocolSession {
   readonly readTimeout: number;
   readonly sessionId: number;
   readonly sessionId2: number;
+  readonly isPlaintextSession: boolean;
   readonly receivedPdu: Reader;
   sendFunction(request: IS7pRequest): Promise<number>;
   sendFunctionAndWait(request: IS7pRequest): Promise<number>;

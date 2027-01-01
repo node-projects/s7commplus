@@ -33,15 +33,18 @@ else writeFileSync(path, output);
 const factorySource = readFileSync(new URL('src/S7CommPlusDriver/ClientApi/PlcTags.cs', root), 'utf8');
 const factoryBody = factorySource.split('switch (softdatatype)')[1]?.split('default:')[0];
 if (!factoryBody) throw Error('Review changed TagFactory implementation');
-const factoryLines = factoryBody.split('\n').map(line => line.trim()).filter(line => line && line !== '{' && !line.startsWith('//'));
+const factoryLines = factoryBody.replace(/var (w?stringMaxLength) = maxStringLength > 0 && maxStringLength <= (byte|ushort)\.MaxValue\s*\? \(\2\)maxStringLength\s*: \(\2\)254;/g,
+  (_, name, type) => `const ${name} = Number.isInteger(maxStringLength) && maxStringLength > 0 && maxStringLength <= ${type === 'byte' ? 255 : 65535} ? maxStringLength : 254;`)
+  .split('\n').map(line => line.trim()).filter(line => line && line !== '{' && line !== '}' && !line.startsWith('//'));
 let cases = '';
 for (const line of factoryLines) {
   if (/^case Softdatatype\.\w+:$/.test(line)) cases += '      ' + line + '\n';
   else if (line === 'if (Is1Dim)') cases += '      if (is1Dim)\n';
-  else if (/^return new PlcTag\w+\(name, address, softdatatype\);$/.test(line)) cases += '        ' + line.replace('new PlcTag', 'new Tags.PlcTag') + '\n';
+  else if (/^const w?stringMaxLength = /.test(line)) cases += '      ' + line + '\n';
+  else if (/^return new PlcTag\w+\(name, address, softdatatype(?:, w?stringMaxLength)?\);$/.test(line)) cases += '        ' + line.replace('new PlcTag', 'new Tags.PlcTag') + '\n';
   else throw Error(`Review unsupported TagFactory statement: ${line}`);
 }
-const factoryOutput = `// Generated from ClientApi/PlcTags.cs. LGPL-3.0-or-later.\nimport { Softdatatype } from '../constants.js';\nimport { ItemAddress } from '../address.js';\nimport { PlcTag } from './plc-tag.js';\nimport * as Primitive from './primitive-plc-tags.js';\nimport * as Special from './special-plc-tags.js';\nimport * as Time from './time-plc-tags.js';\nimport * as DateTags from './date-plc-tags.js';\nimport * as Strings from './string-plc-tags.js';\nconst Tags = { ...Primitive, ...Special, ...Time, ...DateTags, ...Strings };\n\nexport class PlcTags {\n  static tagFactory(name: string, address: ItemAddress, softdatatype: number, is1Dim = false): PlcTag | null {\n    switch (softdatatype) {\n${cases}      default: return null;\n    }\n  }\n}\n`;
+const factoryOutput = `// Generated from ClientApi/PlcTags.cs. LGPL-3.0-or-later.\nimport { Softdatatype } from '../constants.js';\nimport { ItemAddress } from '../address.js';\nimport { PlcTag } from './plc-tag.js';\nimport * as Primitive from './primitive-plc-tags.js';\nimport * as Special from './special-plc-tags.js';\nimport * as Time from './time-plc-tags.js';\nimport * as DateTags from './date-plc-tags.js';\nimport * as Strings from './string-plc-tags.js';\nconst Tags = { ...Primitive, ...Special, ...Time, ...DateTags, ...Strings };\n\nexport class PlcTags {\n  static tagFactory(name: string, address: ItemAddress, softdatatype: number, is1Dim = false, maxStringLength = 0): PlcTag | null {\n    switch (softdatatype) {\n${cases}      default: return null;\n    }\n  }\n}\n`;
 const factoryPath = new URL('src/client-api/plc-tags.ts', packageUrl);
 const completeFactory = factoryOutput.replace("import { Softdatatype }", "import { PlcTagOperations } from './plc-tag-operations.js';\nimport { Softdatatype }")
   .replace('export class PlcTags {', 'export class PlcTags extends PlcTagOperations {');

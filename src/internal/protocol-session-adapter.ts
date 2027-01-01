@@ -12,6 +12,7 @@ export class ProtocolSessionAdapter implements IS7CommPlusProtocolSession {
   get readTimeout(): number { return this.connection.readTimeout; }
   get sessionId(): number { return this.connection.sessionId; }
   get sessionId2(): number { return this.connection.sessionId2; }
+  get isPlaintextSession(): boolean { return this.connection.isPlaintextSession; }
   get receivedPdu() { return this.connection.receivedPdu; }
   sendFunction(request: IS7pRequest) { return this.connection.sendFunction(request); }
   sendFunctionAndWait(request: IS7pRequest) { return this.connection.sendFunctionAndWait(request); }
