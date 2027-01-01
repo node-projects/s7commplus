@@ -46,11 +46,10 @@ jobs:
           repository: ${{ steps.source.outputs.repository }}
           ref: ${{ github.event.release.tag_name }}
           path: csharp-source
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/download-artifact@v4
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
+          name: csharp-oracle
+          path: test
       - run: npm ci
       - run: npm run check:release
       - name: Check the matching C# release source
@@ -61,8 +60,6 @@ jobs:
           test "$OVERLAY" = false
           test "$(git -C csharp-source rev-parse HEAD)" = "$REVIEWED_COMMIT"
           node scripts/csharp-provenance.mjs --verify-root
-      - name: Generate current C# vectors for prepack checks
-        run: dotnet run --project parity/S7CommPlusDriver.NodeParity.csproj --configuration Release -- test/parity-vectors.json
       - name: Pack and verify the release
         id: artifact
         run: |

@@ -15,21 +15,17 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        node: [22, 24]
-    runs-on: ${{ matrix.os }}
+  oracle:
+    # .NET resolves numeric LCIDs through the OS. Use the same Windows
+    # reference for every native platform, including Linux.
+    runs-on: windows-latest
     env:
       S7COMMPLUS_CSHARP_ROOT: ${{ github.workspace }}/csharp-source
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-          cache-dependency-path: package-lock.json
+          node-version: 24
       - name: Validate recorded C# provenance
         id: source
         run: node scripts/csharp-provenance.mjs --github-output
@@ -46,20 +42,54 @@ jobs:
           dotnet-version: |
             8.0.x
             9.0.x
-      - run: npm ci
       - name: Check the C# source baseline
         run: node scripts/csharp-provenance.mjs --verify-root
       - name: Generate vectors from the actual C# implementation
         run: dotnet run --project parity/S7CommPlusDriver.NodeParity.csproj --configuration Release -- test/parity-vectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: csharp-oracle
+          path: test/parity-vectors.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Compare native encoding coverage with .NET Framework
+        run: powershell.exe -NoProfile -NonInteractive -File scripts/check-framework-code-pages.ps1
+      - name: Compare tag encoding calls with the Framework driver
+        run: node scripts/check-framework-string-tags.mjs
+
+  test:
+    needs: oracle
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    env:
+      S7COMMPLUS_CSHARP_ROOT: ${{ github.workspace }}/csharp-source
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - id: source
+        run: node scripts/csharp-provenance.mjs --github-output
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ inputs.csharp-ref || steps.source.outputs.commit }}
+          path: csharp-source
+      - if: inputs.csharp-ref == '' && steps.source.outputs.overlay == 'true'
+        run: git -C csharp-source apply ../upstream/csharp-working-tree.patch
+      - uses: actions/download-artifact@v4
+        with:
+          name: csharp-oracle
+          path: test
+      - run: npm ci
       - run: npm run check:sync
       - run: npm run check:api
       - run: npm run check:internal-api
-      - name: Compare native encoding coverage with .NET Framework
-        if: runner.os == 'Windows'
-        run: powershell.exe -NoProfile -NonInteractive -File scripts/check-framework-code-pages.ps1
-      - name: Compare tag encoding calls with the Framework driver
-        if: runner.os == 'Windows'
-        run: node scripts/check-framework-string-tags.mjs
       - run: npm test
       - run: npm run test:package
       - run: npm run check:release
