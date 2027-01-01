@@ -42,7 +42,7 @@ internal static class ClientCpuConcurrencyParity
         }
     }
     private sealed class Fixture : IDisposable {
-        internal readonly ManualResetEventSlim Started = new(), Release = new();
+        internal readonly ManualResetEventSlim Started = new(), Release = new(), ResumeCallbacks = new(true);
         internal readonly List<FakeS7CommPlusSession> Sessions = new();
         internal readonly List<object> Calls = new(), States = new(), Errors = new();
         internal Task FirstBody;
@@ -60,7 +60,10 @@ internal static class ClientCpuConcurrencyParity
         private FakeS7CommPlusSession Factory() {
             int id = Sessions.Count + 1;
             var session = new FakeS7CommPlusSession { LastErrorDetail = "session " + id + " detail" }; Sessions.Add(session);
-            void Capture(string operation) { lock (AuxiliaryBodies) AuxiliaryBodies.Add((id, operation, CurrentBody())); }
+            void Capture(string operation) {
+                lock (AuxiliaryBodies) AuxiliaryBodies.Add((id, operation, CurrentBody()));
+                if (!ResumeCallbacks.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Canceled callback did not resume.");
+            }
             session.ConnectHandler = _ => { Capture("connect"); return 0; };
             session.DisconnectHandler = _ => { Capture("disconnect"); return 0; };
             int Attempt(string operation) {
@@ -101,7 +104,7 @@ internal static class ClientCpuConcurrencyParity
             sessions = Sessions.Select(session => new { connects = session.ConnectCount, disconnects = session.DisconnectCount,
                 timeout = session.RequestTimeoutMilliseconds, writes = session.CpuOperatingStateRequests.ToArray() }).ToArray()
         };
-        public void Dispose() { Release.Set(); Client.DisposeAsync().AsTask().GetAwaiter().GetResult(); Started.Dispose(); Release.Dispose(); }
+        public void Dispose() { ResumeCallbacks.Set(); Release.Set(); Client.DisposeAsync().AsTask().GetAwaiter().GetResult(); Started.Dispose(); Release.Dispose(); ResumeCallbacks.Dispose(); }
     }
     internal static IEnumerable<object> Generate() {
         ThreadPool.GetMinThreads(out var workers, out var ports); ThreadPool.SetMinThreads(Math.Max(32, workers), ports);
@@ -149,8 +152,13 @@ internal static class ClientCpuConcurrencyParity
         var call = Observe(scoped ? client.ExecuteWithTimeoutAsync(TimeSpan.FromMilliseconds(timeout), token => Invoke(client, operation, token), cancellation.Token)
             : Invoke(client, operation, cancellation.Token));
         if (!fixture.Started.Wait(TimeSpan.FromSeconds(5))) throw new Exception("CPU late fixture did not start.");
-        if (expiry == "cancel") cancellation.Cancel();
+        if (expiry == "cancel") {
+            // A fast fake reconnect must not finish before WaitAsync observes cancellation.
+            if (autoReconnect && operation != "StartCpu" && operation != "StopCpu") fixture.ResumeCallbacks.Reset();
+            cancellation.Cancel();
+        }
         var result = await call;
+        fixture.ResumeCallbacks.Set();
         if (expiry == "cancel" && autoReconnect && operation != "StartCpu" && operation != "StopCpu") {
             // Wait for the actual queued Task.Run callbacks before replacing the
             // mutable session field, rather than letting scheduler timing choose it.

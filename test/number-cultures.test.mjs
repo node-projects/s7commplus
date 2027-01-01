@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cultureVectors } from './culture-vectors.mjs';
 import { S7CommPlusAlarmTextFormatter } from '../dist/alarming/alarm-text-formatter.js';
 import { invariantNumberCulture } from '../dist/internal/number-format.js';
 import { S7CommPlusAlarmAssociatedValues, S7CommPlusAlarmAssociatedValue } from '../dist/index.js';
 import { Ids } from '../dist/constants.js';
 test('language-ID number data agrees with the C# culture catalog', () => {
-  const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'numberCulture');
+  const cases = cultureVectors().filter(v => v.kind === 'numberCulture');
   assert.ok(cases.length > 300);
   const values = new S7CommPlusAlarmAssociatedValues(); values.sd1 = new S7CommPlusAlarmAssociatedValue(Ids.TI_LREAL); values.sd1.setReal(1.5);
   for (const v of cases) {

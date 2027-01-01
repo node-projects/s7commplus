@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cultureVectors } from './culture-vectors.mjs';
 import { S7CommPlusCpuCultureInfo } from '../dist/index.js';
-const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'numberCulture');
+const vectors = cultureVectors().filter(v => v.kind === 'numberCulture');
 test('native CPU culture descriptors match C# LCID names and number formats', () => {
   for (const v of vectors) {
     const info = new S7CommPlusCpuCultureInfo([v.id, v.id]);

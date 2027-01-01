@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cultureVectors } from './culture-vectors.mjs';
 import { Reader, Writer, S7CommPlusMetadataService as Service, S7CommPlusCpuCultureInfo,
   S7CommPlusClient, S7CommPlusClientOptions, S7CommPlusException, S7Consts } from '../dist/index.js';
 import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
 
-const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url)));
+const vectors = cultureVectors();
 const culture = info => info === null ? null : {
   languageIds: info.languageIds, cultures: info.cultures.map(c => ({ lcid: c.lcid, name: c.name })),
   unresolvedLanguageIds: info.unresolvedLanguageIds, primaryLanguageId: info.primaryLanguageId,
@@ -21,9 +21,9 @@ test('CPU culture models retain C# LCID aliases, filtering, diagnostics and cach
     assert.deepEqual({ output: culture(info), primaryRetained: info === null || info.primaryCulture === null || info.cultures.includes(info.primaryCulture),
       repeatedPrimaryRetained: info === null || info.primaryCulture === info.primaryCulture,
       crossModelRetained: info === null || info.cultures.every((c, i) => c === other.cultures[i]),
-      errorType: failure?.name ?? null, message: failure?.message ?? null, parameter: failure?.paramName ?? null },
+      errorType: failure?.name ?? null, message: failure?.message?.replaceAll('\r\n', '\n') ?? null, parameter: failure?.paramName ?? null },
       { output: v.output, primaryRetained: v.primaryRetained, repeatedPrimaryRetained: v.repeatedPrimaryRetained,
-        crossModelRetained: v.crossModelRetained, errorType: v.errorType, message: v.message, parameter: v.parameter }, String(v.input));
+        crossModelRetained: v.crossModelRetained, errorType: v.errorType, message: v.message?.replaceAll('\r\n', '\n') ?? null, parameter: v.parameter }, String(v.input));
     if (info) for (const c of info.cultures) { assert.ok(Object.isFrozen(c)); assert.ok(Object.isFrozen(c.numberFormat)); }
   }
 });
@@ -38,8 +38,8 @@ test('CPU culture discovery retains C# Explore bytes, depth-first selection and 
     }, checkResponse() { checkCalls++; return v.checkResult; } };
     try { const reply = await new Service(session).getCpuCultureInfo(); result = reply.result; output = culture(reply.cultureInfo); }
     catch (error) { failure = error; }
-    assert.deepEqual({ requestHex, checkCalls, result, output, errorType: failure?.name ?? null, message: failure?.message ?? null },
-      { requestHex: v.requestHex, checkCalls: v.checkCalls, result: v.result, output: v.output, errorType: v.errorType, message: v.message }, v.mode);
+    assert.deepEqual({ requestHex, checkCalls, result, output, errorType: failure?.name ?? null, message: failure?.message?.replaceAll('\r\n', '\n') ?? null },
+      { requestHex: v.requestHex, checkCalls: v.checkCalls, result: v.result, output: v.output, errorType: v.errorType, message: v.message?.replaceAll('\r\n', '\n') ?? null }, v.mode);
   }
 });
 
@@ -55,8 +55,8 @@ test('online capability session reads retain C# GetVariable wire validation and 
     try { ({ result, capabilities: first } = await session.getOnlineCapabilities()); ({ capabilities: second } = await session.getOnlineCapabilities()); }
     catch (error) { failure = error; }
     assert.deepEqual({ result, output: first?.toString('hex') ?? null, sameRepeatedReference: first !== null && first === second,
-      calls, errorType: failure?.name ?? null, message: failure?.message ?? null },
-      { result: v.result, output: v.output, sameRepeatedReference: v.sameRepeatedReference, calls: v.calls, errorType: v.errorType, message: v.message }, v.mode);
+      calls, errorType: failure?.name ?? null, message: failure?.message?.replaceAll('\r\n', '\n') ?? null },
+      { result: v.result, output: v.output, sameRepeatedReference: v.sameRepeatedReference, calls: v.calls, errorType: v.errorType, message: v.message?.replaceAll('\r\n', '\n') ?? null }, v.mode);
   }
 });
 
@@ -98,9 +98,9 @@ test('resource refresh retains C# connection checks, batch request bytes, partia
     let result = null, output = null, failure;
     try { ({ result, resources: output } = await session.getCommunicationResources()); } catch (error) { failure = error; }
     assert.deepEqual({ requests, result, sameReference: snapshot === output, output: output === null ? null : { ...output },
-      diagnostic: output?.toString().replaceAll('\r\n', '\n') ?? null, errorType: failure?.name ?? null, message: failure?.message ?? null },
+      diagnostic: output?.toString().replaceAll('\r\n', '\n') ?? null, errorType: failure?.name ?? null, message: failure?.message?.replaceAll('\r\n', '\n') ?? null },
       { requests: v.requests, result: v.result, sameReference: v.sameReference, output: v.output,
-        diagnostic: v.diagnostic, errorType: v.errorType, message: v.message }, label);
+        diagnostic: v.diagnostic, errorType: v.errorType, message: v.message?.replaceAll('\r\n', '\n') ?? null }, label);
     assert.equal(index, v.replies.length, label); session.closeTransport(50);
   }
 });
