@@ -81,7 +81,7 @@ test('blob decoders reject unsupported types, duplicate keys and truncated paylo
   assert.throws(() => driver.PValue.deserialize(reader), /Truncated BLOB payload/);
   assert.equal(reader.remaining, 1);
   const duplicate = new driver.Writer().u8(0x40).u8(type).vlq(1).vlq(0).vlq(0).vlq(1).vlq(0).vlq(0).u8(0);
-  assert.throws(() => driver.PValue.deserialize(new driver.Reader(duplicate.build())), { name: 'ArgumentException', message: 'An item with the same key has already been added. Key: 1' });
+  assert.throws(() => driver.PValue.deserialize(new driver.Reader(duplicate.build())), { name: 'InvalidDataException', message: 'Duplicate sparse BLOB key 1.' });
 });
 
 test('CPU 1511-1 PN attribute 7921 retains nested members without consuming the next attribute', () => {

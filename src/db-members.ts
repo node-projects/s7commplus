@@ -184,9 +184,13 @@ export async function resolveDbMember(db: number, root: number, path: string,
     if (!dataType) return null;
     const packed = type === S.S7COMMP_SOFTDATATYPE_BOOL || (!optimized && type === S.S7COMMP_SOFTDATATYPE_BBOOL);
     const width = packed ? 1 : 8;
-    const bit = !packed ? 0 : (field.attributeFlags >> 12) === OffsetInfoType.StructElemStd
-      ? field.getAttributeBitoffset() : optimized ? field.getBitoffsetinfoOptimizedBitoffset()
-      : field.getBitoffsetinfoFlagClassic() ? field.getBitoffsetinfoNonoptimizedBitoffset() : field.getAttributeBitoffset();
+    let bit = 0;
+    if (packed) {
+      const record = field.attributeFlags >> 12;
+      if (record === OffsetInfoType.StructElemStd) bit = field.getAttributeBitoffset();
+      else if (record === OffsetInfoType.Std) bit = field.getBoolBitOffset(optimized);
+      else bit = optimized ? field.getBitoffsetinfoOptimizedBitoffset() : field.getBoolBitOffset(false);
+    }
     bytes += retain ? retainBase : volatileBase;
     const bits = bytes * 8 + bit + index * width;
     if (!Number.isInteger(bits) || bits < 0 || bits > maxUInt) return null;

@@ -1,9 +1,9 @@
 {
   "repository": "https://github.com/dotnetprojects/S7CommPlusDriver",
-  "commit": "2e7dbad0a3660b9b248634da16fc61eee8718de5",
-  "commitDate": "2027-01-01T13:28:40+01:00",
-  "commitSubject": "Validate OMS partial write status and item lists before applying batch results",
+  "commit": "076acd218c9ed3f3436f8088cd890bdcc7e2cd78",
+  "commitDate": "2027-01-01T15:27:59+01:00",
+  "commitSubject": "Validate sparse and dynamic BLOB arrays and cover captured alarm and text-library replies",
   "baseline": "csharp-baseline.json",
-  "baselineSha256": "ef5eccb12e2e4f8f98e9587c99883956e65b333d19cc7460588557308c3aeace",
+  "baselineSha256": "347a7a8de50831cb07f5aadfbf1155e609f2e429f966a5aa50e98651de9c5aaa",
   "overlay": null
 }

@@ -1,7 +1,7 @@
 // Port of Core/PVartypeList.cs. Copyright (C) Thomas Wiens and DotNetProjects. LGPL-3.0-or-later.
 import { Reader, ProtocolError } from '../binary.js';
 import { EOL } from 'node:os';
-import { POffsetInfoType } from './p-offset-info-type.js';
+import { OffsetInfoType, POffsetInfoType } from './p-offset-info-type.js';
 import { S7p } from './s7p.js';
 
 export class PVartypeList {
@@ -57,6 +57,12 @@ export class PVartypeListElement {
 
   getAttributeSection(): number { return (this.attributeFlags & 0x0070) >> 4; }
   getAttributeBitoffset(): number { return this.attributeFlags & 0x0007; }
+  getBoolBitOffset(optimized: boolean): number {
+    // Standard records carry separate positions even with the classic flag clear.
+    if ((this.attributeFlags >> 12) === OffsetInfoType.Std)
+      return optimized ? this.getBitoffsetinfoOptimizedBitoffset() : this.getBitoffsetinfoNonoptimizedBitoffset();
+    return !optimized && this.getBitoffsetinfoFlagClassic() ? this.getBitoffsetinfoNonoptimizedBitoffset() : this.getAttributeBitoffset();
+  }
   getAttributeFlagHmiVisible(): boolean { return (this.attributeFlags & 0x0800) !== 0; }
   getAttributeFlagHmiAccessible(): boolean { return (this.attributeFlags & 0x0200) !== 0; }
   getAttributeFlagOptimizedAccess(): boolean { return (this.attributeFlags & 0x0080) !== 0; }

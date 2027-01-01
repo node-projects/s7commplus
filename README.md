@@ -9,7 +9,7 @@
 **s7commplus** connects Node.js applications to Siemens PLCs using S7CommPlus.
 It is a native TypeScript port of the C# driver
 [dotnetprojects/S7CommPlusDriver](https://github.com/dotnetprojects/S7CommPlusDriver).
-The port targets [C# 6.19.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.19.0).
+The port targets [C# 6.20.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.20.0).
 It runs on Node.js 22 or newer using built-in TCP, TLS and crypto modules.
 No .NET runtime, bridge or native addon is required.
 

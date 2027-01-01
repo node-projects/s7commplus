@@ -4,7 +4,6 @@ import { Datatype } from '../constants.js';
 import type { BlobValue } from '../values.js';
 import { PValue, valueDecoders } from './p-value.js';
 import { S7p } from './s7p.js';
-import { ensureClrArrayLength } from '../internal/clr-array.js';
 import { requireClrReference } from '../internal/clr-reference.js';
 import { emptyByteArray } from '../internal/empty-byte-array.js';
 import { StructValueMap } from '../internal/struct-value-map.js';
@@ -97,8 +96,11 @@ export class ValueBlobArray extends PValue {
     return text + '</Value>';
   }
   static deserialize(buffer: Reader, flags: number | boolean = 0x20, disableVlq = false): ValueBlobArray {
-    const datatypeFlags = numericFlags(flags), count = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
-    ensureClrArrayLength(count);
+    const datatypeFlags = numericFlags(flags);
+    if (disableVlq && buffer.remaining < 4) throw invalidData('Missing BLOB array count.');
+    const count = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
+    // Every element needs at least a root ID and a length.
+    if (count > buffer.remaining / (disableVlq ? 8 : 2)) throw invalidData('BLOB array count exceeds the remaining payload.');
     const values: ValueBlob[] = [];
     // C# inbound arrays carry bare blob payloads; outbound serialization includes headers.
     for (let i = 0; i < count; i++) values.push(ValueBlob.deserialize(buffer, datatypeFlags, disableVlq));
@@ -146,9 +148,8 @@ export class ValueBlobSparseArray extends PValue {
       if (disableVlq && buffer.remaining < 4) throw invalidData('Missing sparse BLOB key.');
       const key = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
       if (key === 0) break;
+      if (values.has(key)) throw invalidData(`Duplicate sparse BLOB key ${key}.`);
       const blob = ValueBlob.deserialize(buffer, datatypeFlags, disableVlq);
-      if (values.has(key)) throw Object.assign(new Error(
-        `An item with the same key has already been added. Key: ${key}`), { name: 'ArgumentException' });
       values.set(key, new BlobEntry(blob.blobRootId, blob.getValue()));
     }
     return new ValueBlobSparseArray(values, datatypeFlags);

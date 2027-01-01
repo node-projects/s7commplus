@@ -38,6 +38,9 @@ internal static class BlobDecodeParity
             frames.Add(("members", 0, Join(Count(2), new byte[9], Count(5),
                 fixedWidth ? new byte[] { 0, 0, 0, Datatype.Blob } : new byte[] { 0, Datatype.Blob },
                 plain, Count(0), new byte[] { 0xa3 })));
+            foreach (var flags in new byte[] { 0x30, 0x50, 0x60, 0x70, 0xb0, 0xd0, 0xe0, 0xf0 })
+                frames.Add(("conflicting", flags, Count(0)));
+            frames.Add(("impossibleCount", 0xa0, Join(Count(uint.MaxValue), Count(0), Count(0))));
             foreach (var root in new uint[] { 2, 3, 128, uint.MaxValue })
             foreach (var type in new byte[] { 0, 1, 4, 0x7f, 0xff })
                 frames.Add(($"unsupported-{root}-{type}", (byte)0, Blob(root, type, Array.Empty<byte>())));

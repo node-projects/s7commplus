@@ -133,9 +133,8 @@ export class Browser {
       info.optAddress = checkedOffset(info.optAddress, PVartypeListElement.prototype.getBitoffsetinfoFlagRetain.call(requireClrReference(vte))
         ? fbRetainOffset : fbVolatileOffset);
       if (node.softdatatype === S.S7COMMP_SOFTDATATYPE_BOOL) {
-        info.optBitoffset = PVartypeListElement.prototype.getAttributeBitoffset.call(requireClrReference(vte));
-        info.nonOptBitoffset = PVartypeListElement.prototype.getBitoffsetinfoFlagClassic.call(vte)
-          ? PVartypeListElement.prototype.getBitoffsetinfoNonoptimizedBitoffset.call(vte) : PVartypeListElement.prototype.getAttributeBitoffset.call(vte);
+        info.optBitoffset = requireClrReference(vte).getBoolBitOffset(true);
+        info.nonOptBitoffset = requireClrReference(vte).getBoolBitOffset(false);
       } else if (node.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) {
         info.optBitoffset = PVartypeListElement.prototype.getBitoffsetinfoOptimizedBitoffset.call(requireClrReference(vte));
       }

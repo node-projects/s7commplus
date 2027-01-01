@@ -3,6 +3,7 @@
   "completeCSharpFeatureParity": true,
   "runtime": "native-nodejs-no-dotnet",
   "implemented": [
+    "6.20.0: resolve type 8 BOOL positions across browsing, trace metadata and DB members, validate BLOB array shapes, counts and sparse keys, and verify recovery from wrong-length memory reads.",
     "6.19.0: decode type-safe BLOB member lists and multi-byte alarm flags in scalar and sparse values, select alarm attributes by CPU family, and validate partial OMS write results before applying item errors.",
     "6.18.0: plaintext negotiation, TLS certificate pinning, session key renewal, receive queue completion and read pipelining with ordered per-item results.",
     "6.18.0: symbol browsing and metadata invalidation, standard byte access, nested DB member resolution, array row alignment, declared string lengths, packed DTL arrays, catalog v5 and write progress.",
@@ -34,19 +35,19 @@
     "realPlcValidated": false,
     "acceptance": {
       "completedAt": "2027-01-01",
-      "version": "6.19.0",
+      "version": "6.20.0",
       "nodeVersion": "24.19.0",
-      "nodeTests": 866,
+      "nodeTests": 871,
       "sourceAndGeneratedChecks": "passed",
       "installedPackageChecks": "passed",
       "csharpTests": {
-        "net48": 655,
-        "net8": 668
+        "net48": 678,
+        "net8": 691
       },
       "publicApiTypes": 184,
       "publicApiMembers": 1700,
       "internalApiTypes": 182,
-      "nodeValidation": "862 passed on the first run. After updating the TLS and sparse BLOB fixtures, all 99 tests in the affected and related suites passed, including one new TLS case.",
+      "nodeValidation": "870 tests passed on the first run. After replacing the old trace mock with a PVartypeListElement, all 23 tests in the focused rerun passed.",
       "frameworkEncodingChecks": "passed",
       "publicAndInternalApiChecks": "passed"
     },
@@ -437,6 +438,6 @@
   ],
   "sourceProvenance": "csharp-source.json",
   "sourceRepository": "https://github.com/dotnetprojects/S7CommPlusDriver",
-  "sourceBaseCommit": "2e7dbad0a3660b9b248634da16fc61eee8718de5",
+  "sourceBaseCommit": "076acd218c9ed3f3436f8088cd890bdcc7e2cd78",
   "sourceOverlay": null
 }

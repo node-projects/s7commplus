@@ -41,8 +41,8 @@ export class S7CommPlusProtocolSymbols {
     info.optAddress = checkedUInt(info.optAddress + offset.optimizedAddress);
     info.nonOptAddress = checkedUInt(info.nonOptAddress + offset.nonoptimizedAddress);
     if (type!.softdatatype === S.S7COMMP_SOFTDATATYPE_BOOL) {
-      info.optBitoffset = type!.getAttributeBitoffset();
-      info.nonOptBitoffset = type!.getBitoffsetinfoFlagClassic() ? type!.getBitoffsetinfoNonoptimizedBitoffset() : type!.getAttributeBitoffset();
+      info.optBitoffset = type!.getBoolBitOffset(true);
+      info.nonOptBitoffset = type!.getBoolBitOffset(false);
     } else if (type!.softdatatype === S.S7COMMP_SOFTDATATYPE_BBOOL) info.optBitoffset = type!.getBitoffsetinfoOptimizedBitoffset();
     else { info.optBitoffset = 0; info.nonOptBitoffset = 0; }
   }

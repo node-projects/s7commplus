@@ -5,7 +5,7 @@ import { PValue, Reader, Writer } from '../dist/index.js';
 
 test('Blob scalar, address-array and sparse decoders match C# at every payload prefix', () => {
   const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'blobDecode');
-  assert.equal(vectors.length, 1313);
+  assert.equal(vectors.length, 1390);
   for (const vector of vectors) {
     const reader = new Reader(Buffer.from(vector.hex, 'hex'));
     const description = `${vector.name}/${vector.fixedWidth}/${vector.hex}`;

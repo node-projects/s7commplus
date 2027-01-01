@@ -98,7 +98,10 @@ test('inherited attributes use last wire value while builder duplicate checks re
 
 test('trace address accumulation preserves nested offsets, classic BOOL bits and overflow checks',()=>{
  const info=Object.assign(new d.VarInfo(),{name:'DB.Tag',accessSequence:'8A0E0001.1',softdatatype:d.Softdatatype.S7COMMP_SOFTDATATYPE_BOOL,optAddress:10,nonOptAddress:20});
- const type={softdatatype:d.Softdatatype.S7COMMP_SOFTDATATYPE_BOOL,offsetInfoType:{optimizedAddress:3,nonoptimizedAddress:4},getAttributeBitoffset:()=>2,getBitoffsetinfoFlagClassic:()=>true,getBitoffsetinfoNonoptimizedBitoffset:()=>6};
+ const type=Object.assign(new d.PVartypeListElement(), {
+   softdatatype:d.Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, offsetInfoType:{optimizedAddress:3,nonoptimizedAddress:4},
+   attributeFlags:0x1002, bitoffsetinfoFlags:0x68
+ });
  S7CommPlusProtocolSymbols.accumulateTraceAddressMetadata(info,type);const tag=S7CommPlusProtocolSymbols.createResolvedPlcTag(info);
  assert.equal(tag.hasTraceAddressMetadata,true);assert.deepEqual([tag.traceOptimizedByteOffset,tag.traceNonOptimizedByteOffset,tag.traceOptimizedBitOffset,tag.traceNonOptimizedBitOffset],[13,24,2,6]);
  info.optAddress=999;assert.equal(tag.traceOptimizedByteOffset,13);assert.throws(()=>S7CommPlusProtocolSymbols.accumulateTraceAddressMetadata(Object.assign(new d.VarInfo(),{optAddress:0xffffffff}),type),e=>e.name==='OverflowException');

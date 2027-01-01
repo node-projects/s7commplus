@@ -2,6 +2,7 @@
 import { Reader, Writer, ProtocolError } from '../binary.js';
 import type { PValue as WireValue } from '../values.js';
 import type { IS7pSerialize } from './serialize.js';
+import { Datatype } from '../constants.js';
 import { S7p } from './s7p.js';
 
 export abstract class PValue implements WireValue, IS7pSerialize {
@@ -24,6 +25,11 @@ export abstract class PValue implements WireValue, IS7pSerialize {
     const flags = S7p.decodeByte(buffer).value;
     if (disableVlq) S7p.decodeByte(buffer);
     const datatype = S7p.decodeByte(buffer).value;
+    if (datatype === Datatype.Blob) {
+      const bits = flags & (PValue.flagsArray | PValue.flagsAddressArray | PValue.flagsSparseArray);
+      if ((bits & (bits - 1)) !== 0)
+        throw Object.assign(new ProtocolError(`Conflicting BLOB array flags 0x${flags.toString(16).toUpperCase()}.`), { name: 'InvalidDataException' });
+    }
     const shape = flags & 0x30 ? 'array' : flags & 0x40 ? 'sparse' : 'scalar';
     const decoder = valueDecoders.get(`${datatype}:${shape}`);
     if (!decoder) throw PValue.createUnsupportedDatatypeException(buffer, flags, datatype);
