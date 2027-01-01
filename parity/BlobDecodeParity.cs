@@ -31,6 +31,13 @@ internal static class BlobDecodeParity
                 ("sparse", (byte)0x40, Join(Count(1), Count(3), Count(3), new byte[] { 0x11, 0x22, 0x33 }, Count(0))),
                 ("duplicate", (byte)0x40, Join(Count(1), Count(1), Count(0), Count(1), Count(1), Count(2), new byte[] { 0xaa, 0xbb }, Count(0)))
             }.ToList();
+            var alarm = fixedWidth ? Blob(0x02000007, 0x83, Convert.FromHexString("00067932"))
+                : Convert.FromHexString("90808007000000000000000081030400067932");
+            frames.Add(("alarm", 0, alarm));
+            frames.Add(("sparseAlarm", 0x40, Join(Count(1), alarm, Count(0))));
+            frames.Add(("members", 0, Join(Count(2), new byte[9], Count(5),
+                fixedWidth ? new byte[] { 0, 0, 0, Datatype.Blob } : new byte[] { 0, Datatype.Blob },
+                plain, Count(0), new byte[] { 0xa3 })));
             foreach (var root in new uint[] { 2, 3, 128, uint.MaxValue })
             foreach (var type in new byte[] { 0, 1, 4, 0x7f, 0xff })
                 frames.Add(($"unsupported-{root}-{type}", (byte)0, Blob(root, type, Array.Empty<byte>())));
@@ -45,7 +52,7 @@ internal static class BlobDecodeParity
                 var bytes = Join(header, payload.Take(length).ToArray());
                 using var input = new MemoryStream(bytes);
                 string encoded = null, diagnostic = null, message = null, errorType = null;
-                var rejected = false; bool? hasBlobType = null; byte? blobType = null;
+                var rejected = false; bool? hasBlobType = null; uint? blobType = null;
                 try
                 {
                     var value = PValue.Deserialize(input, fixedWidth);

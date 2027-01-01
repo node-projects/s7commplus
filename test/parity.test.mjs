@@ -1,7 +1,8 @@
+import { serializerValue } from './serializer-value.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Reader, Writer, ItemAddress, Datatype, encodeValue, decodeValue, value } from '../dist/index.js';
+import { Reader, Writer, ItemAddress, Datatype, encodeValue, value } from '../dist/index.js';
 import { header, readBody, writeBody } from '../dist/protocol.js';
 import { Functioncode } from '../dist/constants.js';
 
@@ -17,12 +18,7 @@ test(`current C# serializer parity (${vectors.length} vectors)`, () => {
       actual = new Writer().vlq(n, bits, signed).build();
       assert.equal(new Reader(bytes).vlq(bits, signed), n, `decode ${v.kind} ${v.input}`);
     } else if (v.kind === 'value') {
-      const r = new Reader(bytes);
-      const decoded = v.blobElements === null ? decodeValue(r)
-        : value(Datatype.Blob, v.blobElements.map(blob => ({ rootId: blob.rootId,
-          data: Buffer.from(blob.dataHex, 'hex'), flags: blob.flags })), bytes[0]);
-      if (v.blobElements === null) assert.equal(r.remaining, 0, v.input);
-      actual = encodeValue(decoded).build();
+      actual = encodeValue(serializerValue(v)).build();
     } else if (v.kind === 'address') actual = ItemAddress.parse(v.input).encode().build();
     else {
       const addresses = ['8A0E0001.1', '52.FF'].map(ItemAddress.parse);

@@ -1,9 +1,9 @@
 {
   "repository": "https://github.com/dotnetprojects/S7CommPlusDriver",
-  "commit": "b4b94acc768bf1eaac54183182e69b72128201e7",
-  "commitDate": "2026-12-25T22:11:26+01:00",
-  "commitSubject": "Merge pull request #46 from Stormer293/fix/multidim-bool-standard-db",
+  "commit": "2e7dbad0a3660b9b248634da16fc61eee8718de5",
+  "commitDate": "2027-01-01T13:28:40+01:00",
+  "commitSubject": "Validate OMS partial write status and item lists before applying batch results",
   "baseline": "csharp-baseline.json",
-  "baselineSha256": "ef17b80e588f2efb95e79ac42f9ce589c53eb380e9e49f51e7b1cc3c32ac277c",
+  "baselineSha256": "ef5eccb12e2e4f8f98e9587c99883956e65b333d19cc7460588557308c3aeace",
   "overlay": null
 }

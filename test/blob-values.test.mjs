@@ -72,14 +72,28 @@ test('compact blob DTO serialization matches actual C# outbound bytes including 
     }
   }
 });
-test('blob decoders reject unsupported types and duplicate keys while retaining C# short-octet defaults', () => {
+test('blob decoders reject unsupported types, duplicate keys and truncated payloads', () => {
   const type = driver.Datatype.Blob;
-  const unsupported = new driver.Writer().u8(0).u8(type).vlq(2).u64(0n).u8(0);
+  const unsupported = new driver.Writer().u8(0).u8(type).vlq(2).u64(0n).u8(4);
   assert.throws(() => driver.PValue.deserialize(new driver.Reader(unsupported.build())), /Unsupported S7CommPlus blob type/);
   const truncated = new driver.Writer().u8(0).u8(type).vlq(0).vlq(3).u8(1);
   const reader = new driver.Reader(truncated.build());
-  assert.equal(driver.PValue.deserialize(reader).getValue().length, 0);
+  assert.throws(() => driver.PValue.deserialize(reader), /Truncated BLOB payload/);
   assert.equal(reader.remaining, 1);
   const duplicate = new driver.Writer().u8(0x40).u8(type).vlq(1).vlq(0).vlq(0).vlq(1).vlq(0).vlq(0).u8(0);
   assert.throws(() => driver.PValue.deserialize(new driver.Reader(duplicate.build())), { name: 'ArgumentException', message: 'An item with the same key has already been added. Key: 1' });
+});
+
+test('CPU 1511-1 PN attribute 7921 retains nested members without consuming the next attribute', () => {
+  // S7CommPlusDriver BlobFixtureTests, originally s7commplus-python #322.
+  const members = '8e39001400008e3a00140054' +
+    '0100000101000002000007d000000020e2042900d68f4d99864872284ada895cc7cc86c42e1fc2c04c6b9f557d4144cd' +
+    '00000020c697c1c98244be9ab2fd3af3afda75bc99b42f2b46c9c40faac6da8b85ed19eb';
+  const reader = new driver.Reader(Buffer.from('00148e38000000000000000000' + members + '00a3', 'hex'));
+  const blob = driver.PValue.deserialize(reader);
+  assert.equal(blob.blobRootId, 1848);
+  assert.equal(blob.hasBlobType, true);
+  assert.equal(blob.blobType, 0);
+  assert.equal(blob.getValue().toString('hex'), members);
+  assert.equal(reader.u8(), 0xa3);
 });

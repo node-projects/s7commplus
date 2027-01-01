@@ -52,7 +52,7 @@ internal static class BlobEntryParity
                 Count(duplicate ? 128u : 129u);
             }
             Count(root);
-            if (root > 1 && shape != 64) { S7p.EncodeUInt64(stream, 0); stream.WriteByte(3); }
+            if (root > 1) { S7p.EncodeUInt64(stream, 0); stream.WriteByte(3); }
             Count(size); stream.Write(new byte[tailLength]);
             if (shape == 64) Count(0);
             var input = stream.ToArray(); stream.Position = 0;

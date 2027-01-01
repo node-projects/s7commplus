@@ -9,6 +9,7 @@ import { requireClrReference } from '../internal/clr-reference.js';
 import { emptyByteArray } from '../internal/empty-byte-array.js';
 import { StructValueMap } from '../internal/struct-value-map.js';
 
+const invalidData = (message: string) => Object.assign(new ProtocolError(message), { name: 'InvalidDataException' });
 const hex = (bytes: Buffer): string => [...bytes].map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('-');
 function numericFlags(flags: number | boolean): number {
   if (typeof flags !== 'number') throw new TypeError('Payload decoding requires numeric flags');
@@ -39,20 +40,36 @@ export class ValueBlob extends PValue {
     return '<Value type="Blob" BlobRootId="' + this.blobRootId + '"'
       + (this.hasBlobType ? ' BlobType="' + this.blobType + '"' : '') + '>' + hex(this.data) + '</Value>';
   }
+  private static readMembers(buffer: Reader, disableVlq: boolean): Buffer {
+    const start = buffer.offset;
+    for (;;) {
+      const keyPosition = buffer.offset;
+      if (disableVlq && buffer.remaining < 4) throw invalidData('Missing BLOB member key.');
+      const key = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
+      if (key === 0) return buffer.buffer.subarray(start, keyPosition);
+      PValue.deserialize(buffer, disableVlq);
+    }
+  }
   static deserialize(buffer: Reader, flags: number | boolean = 0, disableVlq = false): ValueBlob {
     const datatypeFlags = numericFlags(flags);
     const blobRootId = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
     let hasBlobType = false, blobType = 0;
     if (blobRootId > 1) {
       hasBlobType = true;
-      S7p.decodeUInt64(buffer);
-      blobType = S7p.decodeByte(buffer).value;
-      if (blobType !== 2 && blobType !== 3) throw Object.assign(new ProtocolError(
+      if (!S7p.decodeUInt64(buffer).length) throw invalidData('Missing type-safe BLOB timestamp.');
+      if (disableVlq && !buffer.remaining) throw invalidData('Missing BLOB type.');
+      blobType = disableVlq ? buffer.u8() : buffer.count();
+      if (blobType === 0) {
+        const blob = new ValueBlob(blobRootId, ValueBlob.readMembers(buffer, disableVlq), datatypeFlags);
+        blob.hasBlobType = true;
+        return blob;
+      }
+      if (blobType !== 2 && blobType !== 3 && blobType !== 0x83) throw Object.assign(new ProtocolError(
         `Unsupported S7CommPlus blob type 0x${blobType.toString(16).toUpperCase().padStart(2, '0')} for root id 0x${blobRootId.toString(16).toUpperCase().padStart(8, '0')} at PDU offset ${buffer.offset} of ${buffer.buffer.length}.`), { name: 'NotSupportedException' });
     }
     const blobSize = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
-    ensureClrArrayLength(blobSize);
-    const blob = new ValueBlob(blobRootId, S7p.decodeOctets(buffer, blobSize | 0).value, datatypeFlags);
+    if (blobSize > 0x7fffffff || blobSize > buffer.remaining) throw invalidData('Truncated BLOB payload.');
+    const blob = new ValueBlob(blobRootId, blobSize ? buffer.bytes(blobSize) : null, datatypeFlags);
     blob.hasBlobType = hasBlobType;
     blob.blobType = blobType;
     return blob;
@@ -125,14 +142,14 @@ export class ValueBlobSparseArray extends PValue {
   }
   static deserialize(buffer: Reader, flags: number | boolean = 0x40, disableVlq = false): ValueBlobSparseArray {
     const datatypeFlags = numericFlags(flags), values = new Map<number, BlobEntry>();
-    const count = () => disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
-    for (let key = count(); key !== 0; key = count()) {
-      const blobRootId = count(), size = count();
-      ensureClrArrayLength(size);
-      const value = S7p.decodeOctets(buffer, size | 0).value ?? emptyByteArray;
+    for (;;) {
+      if (disableVlq && buffer.remaining < 4) throw invalidData('Missing sparse BLOB key.');
+      const key = disableVlq ? S7p.decodeUInt32(buffer).value : buffer.count();
+      if (key === 0) break;
+      const blob = ValueBlob.deserialize(buffer, datatypeFlags, disableVlq);
       if (values.has(key)) throw Object.assign(new Error(
         `An item with the same key has already been added. Key: ${key}`), { name: 'ArgumentException' });
-      values.set(key, new BlobEntry(blobRootId, value));
+      values.set(key, new BlobEntry(blob.blobRootId, blob.getValue()));
     }
     return new ValueBlobSparseArray(values, datatypeFlags);
   }

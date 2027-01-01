@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
-import { ItemAddress, Reader, Writer, GetMultiVariablesRequest, SetMultiVariablesRequest, ValueBlob, ValueDInt, ValueInt, Opcode } from '../dist/index.js';
+import { ItemAddress, Reader, Writer, GetMultiVariablesRequest, SetMultiVariablesRequest, SetMultiVariablesResponse, ValueBlob, ValueDInt, ValueInt, Opcode } from '../dist/index.js';
 import { S7Consts } from '../dist/net/errors.js';
 
 const vectors = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url), 'utf8'));
@@ -132,7 +132,7 @@ test('PLC write rejection without per-item details returns a function error and 
   const { session } = fixture(request => response(request, new Writer().u8(0).vlq(request.sequenceNumber + request.integrityId), 0x8123n));
   const reply = await session.writeValues([ItemAddress.datablock(1, 2)], [new ValueDInt(7)]);
   assert.equal(reply.result, S7Consts.errCliFunctionRefused);
-  assert.equal(session.lastErrorDetail, 'PLC rejected SetMultiVariables with return value 0x0000000000008123.');
+  assert.equal(session.lastErrorDetail, 'SetMultiVariables failed or returned invalid item errors (return value 0x0000000000008123).');
   await session.writeValues([], []);
   assert.equal(session.lastErrorDetail, '');
 });
@@ -180,7 +180,7 @@ test('native writes allow individually oversized blobs and retain global item po
   const values = addresses.map(() => new ValueBlob(0, Buffer.alloc(600)));
   const { session, calls } = fixture((request, call) => {
     const body = new Writer(); if (call === 2) body.vlq(1).vlq(0x1234);
-    body.u8(0).vlq(request.sequenceNumber + request.integrityId); return response(request, body, call === 2 ? 1n : 0n);
+    body.u8(0).vlq(request.sequenceNumber + request.integrityId); return response(request, body, call === 2 ? 19n : 0n);
   });
   session.getSingleFramePayloadLimit = () => 128;
   const result = await session.writeValues(addresses, values);
@@ -245,5 +245,43 @@ test('single-frame payload limits match C# negotiated TPDU and protocol-specific
     const session = new NativeProtocolSession({ readTimeout: 100, legacyDigestActive: vector.legacy });
     const wire = session.createTransport({ address: '127.0.0.1', port: 102, localTsap: 0x600, remoteTsap: Buffer.alloc(1), connectTimeout: 100 });
     wire.tpduSize = vector.tpduSize; assert.equal(session.getSingleFramePayloadLimit(vector.version), vector.limit); session.closeTransport();
+  }
+});
+
+test('captured OMS partial replies apply only refused items to the current chunk', () => {
+  // S7CommPlusDriver WriteReplyFixtureTests, originally s7commplus-python #194.
+  const partial = '908b90808083ca8013', invalid = 'c082b19080c5edfffe';
+  for (const [body, count, refused] of [
+    [partial + '01' + invalid + '0000', 1, '1'],
+    [partial + '02' + invalid + '00814200000000', 2, '2'],
+    [partial + '01' + invalid + '00814a00000000', 2, '1'],
+    [partial + '02' + invalid + '00815200000000', 3, '2'],
+    [partial + '01' + invalid + '02' + invalid + '00815e00000000', 2, '12'],
+    ['0000816400000000', 2, '']
+  ]) {
+    const reply = new SetMultiVariablesResponse(2);
+    reply.deserialize(new Reader(Buffer.from('000100' + body, 'hex')));
+    const errors = Array(count + 2).fill(0n);
+    assert.equal(reply.tryApplyWriteErrors(errors, 1, count), true);
+    assert.deepEqual(errors, errors.map((_, i) => refused.includes(String(i)) ? 0x800989001176fffen : 0n));
+  }
+});
+
+test('invalid partial write replies reject the whole chunk before mutating results', async () => {
+  const partial = 19n;
+  for (const [status, hex, malformed] of [
+    [0x8020ab001992fff4n, '010100'], [0x202c800100000013n, '010100'],
+    [partial, '00'], [partial, '010000'], [partial, '0101030100'],
+    [partial, '', true], [partial, '01c082', true], [partial, '0101010100', true]
+  ]) {
+    const { session } = fixture(request => {
+      const body = new Writer().bytes(Buffer.from(hex, 'hex'));
+      if (!malformed) body.vlq(request.sequenceNumber + request.integrityId);
+      return response(request, body, status);
+    });
+    const result = await session.writeValues([1, 2].map(n => ItemAddress.datablock(1, n)), [new ValueDInt(1), new ValueDInt(2)]);
+    assert.equal(result.result, malformed ? S7Consts.errIsoInvalidPDU : S7Consts.errCliFunctionRefused, hex);
+    assert.deepEqual(result.errors, [0n, 0n]);
+    if (hex === '0101010100') assert.match(session.lastErrorDetail, /Duplicate SetMultiVariables item 1/);
   }
 });

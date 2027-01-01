@@ -1,9 +1,9 @@
 # C# source provenance
 
-The native driver targets [dotnetprojects/S7CommPlusDriver 6.18.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.18.0),
-commit [`b4b94acc768bf1eaac54183182e69b72128201e7`](https://github.com/dotnetprojects/S7CommPlusDriver/commit/b4b94acc768bf1eaac54183182e69b72128201e7)
-from December 25, 2026. The [changes since the previous port](https://github.com/dotnetprojects/S7CommPlusDriver/compare/e1604c5fed4120c5ea68840088886bf3d6cd63a5...6.18.0)
-include updated array addressing, session handling, bulk operations, metadata and alarms.
+The native driver targets [dotnetprojects/S7CommPlusDriver 6.19.0](https://github.com/dotnetprojects/S7CommPlusDriver/releases/tag/6.19.0),
+commit [`2e7dbad0a3660b9b248634da16fc61eee8718de5`](https://github.com/dotnetprojects/S7CommPlusDriver/commit/2e7dbad0a3660b9b248634da16fc61eee8718de5)
+from January 1, 2027. The [changes since the previous port](https://github.com/dotnetprojects/S7CommPlusDriver/compare/6.18.0...6.19.0)
+include typed BLOB flags and member lists, S7-1200 alarm attributes and validation of partial write replies.
 
 [csharp-source.json](csharp-source.json) records this exact commit with
 `overlay: null`; no working-tree patch is required.
@@ -25,7 +25,7 @@ check out the recorded commit:
 
 ```sh
 git clone https://github.com/dotnetprojects/S7CommPlusDriver.git ../s7commplus-csharp
-git -C ../s7commplus-csharp checkout --detach b4b94acc768bf1eaac54183182e69b72128201e7
+git -C ../s7commplus-csharp checkout --detach 2e7dbad0a3660b9b248634da16fc61eee8718de5
 ```
 
 The new commit must be pushed to the C# remote before a fresh remote clone or

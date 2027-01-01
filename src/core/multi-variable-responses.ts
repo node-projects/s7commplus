@@ -3,7 +3,7 @@ import { EOL } from 'node:os';
 import { defineClrDictionaryField, addClrDictionaryEntry } from '../internal/clr-dictionary-map.js';
 import { requireClrReference } from '../internal/clr-reference.js';
 import { S7p } from './s7p.js';
-import { Reader } from '../binary.js';
+import { Reader, ProtocolError } from '../binary.js';
 import { Opcode, Functioncode } from '../constants.js';
 import { PValue } from './p-value.js';
 import './primitive-values.js';
@@ -111,10 +111,21 @@ export class SetMultiVariablesResponse implements IS7pResponse {
     requireClrReference(this.errorValues).clear();
     for (let item = buffer.count(); item > 0; item = buffer.count()) {
       const value = buffer.vlq(64);
+      if (this.errorValues.has(item)) throw Object.assign(new ProtocolError(`Duplicate SetMultiVariables item ${item}.`), { name: 'InvalidDataException' });
       addClrDictionaryEntry(this.errorValues, item, value);
     }
     this.integrityId = buffer.count();
     return buffer.offset - start;
+  }
+  tryApplyWriteErrors(errors: bigint[], startIndex: number, itemCount: number): boolean {
+    // Only OMS source zero defines service result 19 as partial execution.
+    const status = this.returnValue;
+    if (status !== 0n && (((status >> 32n) & 0xffn) !== 0n || (status & 0xffffn) !== 19n || !this.errorValues.size)) return false;
+    for (const [item, error] of this.errorValues) {
+      if (item < 1 || item > itemCount || (status !== 0n && error === 0n)) return false;
+    }
+    for (const [item, error] of this.errorValues) errors[startIndex + item - 1] = error;
+    return true;
   }
   toString(): string {
     return '<SetMultiVariablesResponse>' + EOL + tag('ProtocolVersion', this.protocolVersion)

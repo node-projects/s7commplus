@@ -22,7 +22,7 @@ internal static class BlobValueParity
             if (shape == 16 || shape == 32) Number(1);
             if (shape == 64) Number(128);
             Number(root);
-            if (root > 1 && shape != 64) {
+            if (root > 1) {
                 S7p.EncodeUInt64(input, 0x1234);
                 S7p.EncodeByte(input, (byte)(size == 0 ? 2 : 3));
             }

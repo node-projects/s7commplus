@@ -4,6 +4,7 @@ import { S7CommPlusProtocolRequests } from '../internal/protocol-requests.js';
 import { PObject } from '../core/p-object.js';
 import { CreateObjectRequest } from '../core/create-object-request.js';
 import { ValueWString, ValueUSInt, ValueUInt, ValueLInt, ValueBool, ValueUDInt, ValueInt, ValueUDIntArray, ValueUIntArray } from '../core/primitive-values.js';
+import type { ValueStruct } from '../core/struct-values.js';
 import type { Notification } from '../core/notification.js';
 import { Ids } from '../constants.js';
 import { S7Consts } from '../net/errors.js';
@@ -17,7 +18,11 @@ export class S7CommPlusAlarmSubscriptionService {
   get lastDiagnostic(): string { return this.diagnostic; }
   constructor(private readonly session: IS7CommPlusProtocolSession) { this.requests = new S7CommPlusProtocolRequests(session); }
   reset(): void { this.subscriptions.clear(); }
-  async create(languageIds: number[] | null, initialCreditLimit = 10): Promise<{ result: number; subscriptionObjectId: number }> {
+  private static isS71200(version?: ValueStruct): boolean {
+    const device = version?.tryGetStructElement(Ids.LID_SessionVersionSystemPAOMString);
+    return device instanceof ValueWString && /(?:^|;)\s*(?:6ES7|6AG1) 21[0-9]-/.test(device.getValue() ?? '');
+  }
+  async create(languageIds: number[] | null, initialCreditLimit = 10, serverSessionVersion?: ValueStruct, legacyS71200 = false): Promise<{ result: number; subscriptionObjectId: number }> {
     this.diagnostic = ''; languageIds ??= [];
     const state = new AlarmSubscriptionState(); state.nextCreditLimit = initialCreditLimit;
     const subscriptionRelationId = this.alarmSubscriptionRelationId;
@@ -41,9 +46,11 @@ export class S7CommPlusAlarmSubscriptionService {
     asrefsobj.addAttribute(Ids.ObjectVariableTypeName, new ValueWString('S7pDriver_Alarming'));
     asrefsobj.addAttribute(Ids.SubscriptionReferenceMode, new ValueUSInt(3));
     asrefsobj.addAttribute(Ids.AlarmSubSystem_AlarmDomain, new ValueUIntArray(new Array<number>(10).fill(0), 0x10));
-    asrefsobj.addAttribute(Ids.AlarmSubscr_AlarmDomain2, new ValueUIntArray([65535], 0x20));
-    asrefsobj.addAttribute(Ids.AlarmSubscr_AlarmTextLangIdentifier, new ValueUDIntArray(languageIds, 0x20));
-    asrefsobj.addAttribute(Ids.AlarmSubscr_SendAlarmTextIdentifier, new ValueBool(true));
+    if (!legacyS71200 && !S7CommPlusAlarmSubscriptionService.isS71200(serverSessionVersion)) {
+      asrefsobj.addAttribute(Ids.AlarmSubscr_AlarmDomain2, new ValueUIntArray([65535], 0x20));
+      asrefsobj.addAttribute(Ids.AlarmSubscr_AlarmTextLangIdentifier, new ValueUDIntArray(languageIds, 0x20));
+      asrefsobj.addAttribute(Ids.AlarmSubscr_SendAlarmTextIdentifier, new ValueBool(true));
+    }
     asrefsobj.addRelation(Ids.AlarmSubscriptionRef_itsAlarmSubsystem, Ids.NativeObjects_theAlarmSubsystem_Rid);
     subsobj.addObject(asrefsobj);
     const request = new CreateObjectRequest(2, 0, true);

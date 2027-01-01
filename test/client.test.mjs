@@ -486,15 +486,23 @@ test('TLS reads span negotiated transport fragments and oversized writes remain 
   await client.disconnect();
 });
 
-test('TLS batch item errors remain results when the overall PLC return value is nonzero', async t => {
+test('TLS batch item errors remain results for OMS partial writes', async t => {
   const { client } = await fakePlc(t, { systemLimit: 20, clientOptions: { enableWrites: true },
-    readReturnValue: 1n, readItemErrors: new Map([[2, 0x1234n]]), writeReturnValue: 1n, writeItemErrors: new Map([[2, 0x5678n]]) });
+    readReturnValue: 1n, readItemErrors: new Map([[2, 0x1234n]]), writeReturnValue: 19n, writeItemErrors: new Map([[2, 0x5678n]]) });
   await client.connect(); const addresses = [ItemAddress.datablock(1, 1), ItemAddress.datablock(1, 2)];
   const read = await client.readAsync(addresses); assert.equal(read.items[0].value.value, 42);
   assert.equal(read.items[1].value, null); assert.equal(read.items[1].itemError, 0x1234n);
   const written = await client.write(addresses.map(address => ({ address, value: value(D.Int, 1) })));
   assert.deepEqual(written.map(item => item.itemError), [0n, 0x5678n]);
   assert.equal(client.isConnected, true); await client.disconnect();
+});
+test('TLS batch writes reject non-partial service failures even with an item error', async t => {
+  const { client } = await fakePlc(t, { systemLimit: 20, clientOptions: { enableWrites: true },
+    writeReturnValue: 1n, writeItemErrors: new Map([[2, 0x5678n]]) });
+  await client.connect();
+  const writes = [1, 2].map(n => ({ address: ItemAddress.datablock(1, n), value: value(D.Int, 1) }));
+  await assert.rejects(client.write(writes), error => error.errorCode === S7Consts.errCliFunctionRefused);
+  await client.disconnect();
 });
 test('typed notifications arrive without consuming the pending read response', async t => {
   const { client } = await fakePlc(t, { notification: true });

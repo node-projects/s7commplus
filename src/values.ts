@@ -4,7 +4,7 @@ import { Reader, Writer, ProtocolError } from './binary.js';
 import { S7p } from './core/s7p.js';
 import { PValue as NativePValue } from './core/p-value.js';
 import { ValueStruct, ValueStructArray } from './core/struct-values.js';
-import './core/blob-values.js';
+import { ValueBlob } from './core/blob-values.js';
 import './core/descriptor-values.js';
 import './core/time-values.js';
 import { requireClrReference } from './internal/clr-reference.js';
@@ -136,12 +136,7 @@ export function decodeScalar(type: number, r: Reader, fixed: boolean, depth: num
     case D.Real: return S7p.decodeFloat(r).value;
     case D.LReal: return S7p.decodeDouble(r).value;
     case D.WString: return S7p.decodeWString(r, count() | 0).value;
-    case D.Blob: {
-      const rootId = count();
-      let reserved: bigint | undefined, blobType: number | undefined;
-      if (rootId > 1) { reserved = r.u64(); blobType = r.u8(); if (blobType !== 2 && blobType !== 3) throw new ProtocolError('Unsupported blob type'); }
-      return { rootId, data: Buffer.from(r.bytes(count())), ...(rootId > 1 ? { reserved, blobType } : {}) };
-    }
+    case D.Blob: return ValueBlob.deserialize(r, 0, fixed).value;
     case D.Struct: {
       return ValueStruct.deserialize(r, 0, fixed).value;
     }

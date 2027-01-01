@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { S7CommPlusAlarmSubscriptionService } from '../dist/services/alarm-subscription-service.js';
-import { Writer, Reader, Notification } from '../dist/index.js';
+import { NativeProtocolSession } from '../dist/internal/native-protocol-session.js';
+import { Writer, Reader, Notification, ValueStruct, ValueWString, Ids } from '../dist/index.js';
 import { Functioncode, Opcode } from '../dist/constants.js';
 
 test('alarm subscription matches C# creation bytes, languages, relation IDs and disconnect behavior', async () => {
@@ -49,4 +50,22 @@ test('alarm subscription retains diagnostics, routes notifications and handles c
   assert.equal(await service.delete(0), 0); assert.deepEqual(deleted, [77]);
   id = 78; await service.create([], -1); notifications.push({ result: 0, notification: n });
   assert.equal((await service.waitForNotifications(78, 100, 0)).result, 0); assert.equal(credits.length, 2);
+});
+
+test('alarm request bytes match C# across physical S7-1200, S7-1500, simulation and legacy sessions', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./parity-vectors.json', import.meta.url))).filter(v => v.kind === 'alarmDevice');
+  assert.equal(cases.length, 16);
+  for (const v of cases) {
+    const session = new NativeProtocolSession();
+    session.setSessionIds(1, 0x12345678);
+    session.serverSessionVersion = new ValueStruct(Ids.ServerSessionVersion);
+    if (v.device) session.serverSessionVersion.addStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(v.device));
+    if (v.legacy) session.legacyAuthentication = { keyFamily: 1 };
+    let hex;
+    session.sendFunctionAndWait = async request => {
+      const writer = new Writer(); request.serialize(writer); hex = writer.build().toString('hex'); return 17;
+    };
+    await session.createAlarmSubscription([1031], 10);
+    assert.equal(hex, v.Hex, String(v.device));
+  }
 });

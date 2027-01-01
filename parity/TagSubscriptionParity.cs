@@ -6,6 +6,17 @@ internal static class TagSubscriptionParity
 {
     internal static IEnumerable<object> Generate()
     {
+        foreach (var device in new[] { "1;6ES7 211-1AE40-0XB0 ;V4.7", "1;6ES7 214-1AG40-0XB0 ;V4.5",
+            "1;6ES7 511-1AK01-0AB0;V2.9", "1;6ES7 512-1SM03-0AB0;V4.1", "1;6ES7 217-1AG90-0XB0 ;V4.9",
+            "1;6AG1 214-1AG40-2XB0 ;V4.5", "1;6ES7 SIM-01200-VPLC;V4.7", null })
+        foreach (var legacy in new[] { false, true })
+        {
+            var session = new Session();
+            var version = new ValueStruct(Ids.ServerSessionVersion);
+            if (device != null) version.AddStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(device));
+            new S7CommPlusAlarmSubscriptionService(session).Create(new uint[] { 1031 }, 10, out _, version, legacy);
+            yield return new { kind = "alarmDevice", device, legacy, session.Hex };
+        }
         foreach (short credit in new short[] { -1, 10, 255 })
         foreach (var languages in new uint[][] { null, Array.Empty<uint>(), new uint[] { 1031, 1033 }, new uint[] { uint.MaxValue } })
         {

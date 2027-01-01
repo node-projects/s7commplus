@@ -923,16 +923,18 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
       const request = S7CommPlusProtocolSession.createWriteRequestBatch(addresses, values, chunkStartIndex, maxTagsPerRequest, maxPayloadSize, this.isPlaintextSession);
       const result = await this.sendFunctionAndWait(request);
       if (result !== 0) return { result, errors };
-      const response = SetMultiVariablesResponse.deserializeFromPdu(this.receivedPdu);
+      let response: SetMultiVariablesResponse | null;
+      try { response = SetMultiVariablesResponse.deserializeFromPdu(this.receivedPdu); }
+      catch (error) {
+        if (!(error instanceof Error) || error.name !== 'InvalidDataException') throw error;
+        this.lastErrorDetail = 'Invalid SetMultiVariables response: ' + error.message;
+        return { result: S7Consts.errIsoInvalidPDU, errors };
+      }
       const checked = this.checkResponse(request, response);
       if (checked !== 0) return { result: checked, errors };
-      if (response!.returnValue !== 0n && response!.errorValues.size === 0) {
-        this.lastErrorDetail = `PLC rejected SetMultiVariables with return value 0x${response!.returnValue.toString(16).toUpperCase().padStart(16, '0')}.`;
+      if (!response!.tryApplyWriteErrors(errors, chunkStartIndex, request.valueList.length)) {
+        this.lastErrorDetail = `SetMultiVariables failed or returned invalid item errors (return value 0x${response!.returnValue.toString(16).toUpperCase().padStart(16, '0')}).`;
         return { result: S7Consts.errCliFunctionRefused, errors };
-      }
-      for (const [id, error] of response!.errorValues) {
-        if (id < 1 || id > request.valueList.length) throw new ProtocolError('Invalid write error index');
-        errors[chunkStartIndex + id - 1] = error;
       }
       chunkStartIndex += request.valueList.length;
     } while (chunkStartIndex < addresses.length);
@@ -1101,7 +1103,7 @@ export class S7CommPlusProtocolSession implements IS7CommPlusProtocolSession, IS
     return this.tagSubscriptions.waitForNotifications(objectId, timeout, creditLimitStep);
   }
   deleteTagSubscription(objectId: number) { return this.tagSubscriptions.delete(objectId); }
-  createAlarmSubscription(languageIds: number[] | null, initialCreditLimit: number) { return this.alarmSubscriptions.create(languageIds, initialCreditLimit); }
+  createAlarmSubscription(languageIds: number[] | null, initialCreditLimit: number) { return this.alarmSubscriptions.create(languageIds, initialCreditLimit, this.serverSessionVersion, this.legacyAuthentication?.keyFamily === EPublicKeyFamily.S71200); }
   waitForAlarmNotifications(objectId: number, timeout: number, creditLimitStep: number) { return this.alarmSubscriptions.waitForNotifications(objectId, timeout, creditLimitStep); }
   deleteAlarmSubscription(objectId: number) { return this.alarmSubscriptions.delete(objectId); }
   get lastAlarmSubscriptionDiagnostic(): string { return this.alarmSubscriptions.lastDiagnostic; }
