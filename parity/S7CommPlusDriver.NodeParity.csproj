@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Match the reviewed ICU 72.1 ordinal casing on every CI image. -->
-    <RuntimeHostConfigurationOption Include="System.Globalization.AppLocalIcu" Value="72.1" />
+    <RuntimeHostConfigurationOption Include="System.Globalization.AppLocalIcu" Value="72.1.0.3" />
     <PackageReference Include="Microsoft.ICU.ICU4C.Runtime" Version="72.1.0.3" />
     <Compile Include="$(CSharpDriverRoot)/src/S7CommPlusDriver.Tests/FakeS7CommPlusSession.cs" Link="TestFixtures/FakeS7CommPlusSession.cs" />
     <ProjectReference Include="$(CSharpDriverRoot)/src/S7CommPlusDriver/S7CommPlusDriver.csproj" />
