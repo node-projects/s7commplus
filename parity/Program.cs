@@ -4,6 +4,10 @@ using S7CommPlusDriver;
 // Diagnostics must not change with the CI runner's installed language.
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 
+if (args.Length == 2 && args[0] == "--ordinal-case") {
+    File.WriteAllText(args[1], JsonSerializer.Serialize(OrdinalCaseParity.Generate()));
+    return;
+}
 if (args.Length == 2 && args[0] == "--api") {
     File.WriteAllText(args[1], JsonSerializer.Serialize(PublicApiParity.Generate()));
     return;
